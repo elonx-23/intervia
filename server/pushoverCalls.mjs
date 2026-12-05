@@ -204,7 +204,9 @@ async function resolvePending(row) {
       !taken.has(`syn:${c.audioId ?? c.startedAt}`),
   )
 
-  const expired = Date.now() - wanted > GIVE_UP_AFTER_MS
+  // Appel manqué (0 seconde, sans enregistrement) : classé sans attendre 2 h.
+  const missed = match && !match.audioId && match.durationSeconds === 0 && Date.now() - wanted > 10 * 60 * 1000
+  const expired = missed || Date.now() - wanted > GIVE_UP_AFTER_MS
   if (!match || (!match.audioId && !expired)) {
     if (expired) recordCall(row, null, null)
     return
@@ -365,7 +367,7 @@ export async function syncPushoverCalls({ pullNow = false } = {}) {
       }
       const pending = db
         .prepare(
-          "SELECT * FROM pushover_calls WHERE status = 'en_attente' AND fiche_url IS NOT NULL AND team_id IS NOT NULL ORDER BY called_at LIMIT 10",
+          "SELECT * FROM pushover_calls WHERE status = 'en_attente' AND fiche_url IS NOT NULL AND team_id IS NOT NULL ORDER BY called_at DESC LIMIT 50",
         )
         .all()
       for (const row of pending) {
