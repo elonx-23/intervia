@@ -9,7 +9,16 @@ import { sendMail } from '../mailer.mjs'
 import { generateDocumentPdfBuffer } from '../pdf.mjs'
 import { companyForTeam } from '../company.mjs'
 import { draftDevisFromText } from '../aiDevis.mjs'
-import { PIXEL_GIF, emailsForDocument, finishEmail, recordClick, recordOpen, startEmail, trackedLink, trackingPixel } from '../emailTracking.mjs'
+import {
+  PIXEL_GIF,
+  emailsForDocument,
+  finishEmail,
+  recordClick,
+  recordOpen,
+  startEmail,
+  trackedLink,
+  trackingPixel,
+} from '../emailTracking.mjs'
 import { broadcast } from '../events.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { wrapEmail, ctaButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
@@ -86,9 +95,7 @@ function nextNumber(kind) {
   const prefix = kind === 'devis' ? 'D' : 'F'
   const year = new Date().getFullYear()
   const row = db
-    .prepare(
-      `SELECT number FROM documents WHERE kind = ? AND number LIKE ? ORDER BY CAST(substr(number, -5) AS INTEGER) DESC LIMIT 1`,
-    )
+    .prepare(`SELECT number FROM documents WHERE kind = ? AND number LIKE ? ORDER BY CAST(substr(number, -5) AS INTEGER) DESC LIMIT 1`)
     .get(kind, `${prefix}${year}-%`)
   const last = row ? parseInt(row.number.slice(-5), 10) : 0
   return `${prefix}${year}-${String(last + 1).padStart(5, '0')}`
@@ -188,12 +195,7 @@ documentsRouter.post('/:id/sign', (req, res) => {
     if (!['brouillon', 'envoye'].includes(row.status)) {
       return res.status(400).json({ error: 'Ce devis ne peut plus être signé' })
     }
-    db.prepare('UPDATE documents SET status=?, signed_at=?, signature_data=? WHERE id=?').run(
-      'signe',
-      now(),
-      signatureData,
-      row.id,
-    )
+    db.prepare('UPDATE documents SET status=?, signed_at=?, signature_data=? WHERE id=?').run('signe', now(), signatureData, row.id)
   } else {
     db.prepare('UPDATE documents SET signed_at=?, signature_data=? WHERE id=?').run(now(), signatureData, row.id)
   }
@@ -245,14 +247,12 @@ documentsRouter.post('/:id/relance', externalActionLimiter, async (req, res) => 
       }),
       attachments: [{ filename: `${doc.number}.pdf`, content: pdfBuffer }],
     })
-    db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(
-      now(),
-      doc.id,
-    )
+    db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(now(), doc.id)
     finishEmail(emailId)
     res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id)))
   } catch (e) {
     finishEmail(emailId, e)
+    console.log(`[mail] envoi du document ${doc.number} échoué : ${e.message}`)
     res.status(500).json({ error: e.message })
   }
 })
@@ -317,6 +317,7 @@ documentsRouter.post('/:id/email', externalActionLimiter, async (req, res) => {
     res.json({ ok: true, emailId })
   } catch (e) {
     finishEmail(emailId, e)
+    console.log(`[mail] envoi du document ${doc.number} échoué : ${e.message}`)
     res.status(500).json({ error: e.message })
   }
 })
@@ -443,14 +444,14 @@ documentsRouter.get('/clients', requireAdmin, (req, res) => {
 // techniciens aussi (pas juste l'admin), mais limité à leurs propres
 // documents/interventions pour eux, comme le reste des routes documents.
 documentsRouter.get('/search-clients', (req, res) => {
-  const q = String(req.query.q ?? '').trim().toLowerCase()
+  const q = String(req.query.q ?? '')
+    .trim()
+    .toLowerCase()
   if (!q) return res.json([])
 
   const rows =
     req.caller.role === 'admin'
-      ? db
-          .prepare('SELECT * FROM documents WHERE team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
-          .all(req.caller.team_id)
+      ? db.prepare('SELECT * FROM documents WHERE team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC').all(req.caller.team_id)
       : db
           .prepare(
             `SELECT d.* FROM documents d
@@ -657,9 +658,7 @@ documentsRouter.patch('/:id', (req, res) => {
 })
 
 documentsRouter.post('/:id/convert', (req, res) => {
-  const devis = db
-    .prepare("SELECT * FROM documents WHERE id = ? AND kind = 'devis' AND deleted_at IS NULL")
-    .get(req.params.id)
+  const devis = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'devis' AND deleted_at IS NULL").get(req.params.id)
   if (!devis || !canAccess(req.caller, req.sessionId, devis)) return res.status(404).json({ error: 'Devis introuvable' })
   if (devis.status !== 'signe') {
     return res.status(400).json({ error: 'Seul un devis signé peut être transformé en facture' })
@@ -719,12 +718,9 @@ documentsRouter.post('/:id/convert', (req, res) => {
   res.json(toApi(facture))
 })
 
-
 documentsRouter.post('/:id/pay', (req, res) => {
   const { paymentMethod, paidAt } = req.body ?? {}
-  const existing = db
-    .prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL")
-    .get(req.params.id)
+  const existing = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL").get(req.params.id)
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Facture introuvable' })
   }
@@ -735,11 +731,7 @@ documentsRouter.post('/:id/pay', (req, res) => {
   // fournie, l'heure réelle de la validation comme avant.
   const paidAtIso = paidAt ? `${paidAt}T12:00:00.000Z` : now()
 
-  db.prepare("UPDATE documents SET status='payee', paid_at=?, payment_method=? WHERE id=?").run(
-    paidAtIso,
-    paymentMethod,
-    req.params.id,
-  )
+  db.prepare("UPDATE documents SET status='payee', paid_at=?, payment_method=? WHERE id=?").run(paidAtIso, paymentMethod, req.params.id)
 
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
@@ -748,9 +740,7 @@ documentsRouter.post('/:id/pay', (req, res) => {
 // Annule un paiement enregistré par erreur — remet la facture à "emise",
 // efface la date/le moyen de paiement.
 documentsRouter.post('/:id/unpay', (req, res) => {
-  const existing = db
-    .prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL")
-    .get(req.params.id)
+  const existing = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL").get(req.params.id)
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Facture introuvable' })
   }
@@ -820,14 +810,13 @@ documentsRouter.delete('/:id', (req, res) => {
   }
 
   const isEmpty =
-    !existing.client_first_name?.trim() &&
-    !existing.client_last_name?.trim() &&
-    JSON.parse(existing.items || '[]').length === 0
+    !existing.client_first_name?.trim() && !existing.client_last_name?.trim() && JSON.parse(existing.items || '[]').length === 0
 
   if (req.caller.role === 'admin' || isEmpty) {
-    db.prepare(
-      'UPDATE documents SET deleted_at = ?, deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?',
-    ).run(now(), req.params.id)
+    db.prepare('UPDATE documents SET deleted_at = ?, deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?').run(
+      now(),
+      req.params.id,
+    )
   } else {
     db.prepare('UPDATE documents SET deletion_requested_at = ?, deletion_requested_by = ? WHERE id = ?').run(
       now(),
@@ -846,9 +835,7 @@ documentsRouter.post('/:id/cancel-deletion-request', (req, res) => {
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Aucune demande de suppression en cours' })
   }
-  db.prepare('UPDATE documents SET deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?').run(
-    req.params.id,
-  )
+  db.prepare('UPDATE documents SET deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?').run(req.params.id)
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
 })
@@ -860,9 +847,10 @@ documentsRouter.post('/:id/confirm-deletion', requireAdmin, (req, res) => {
     .prepare('SELECT * FROM documents WHERE id = ? AND deletion_requested_at IS NOT NULL AND team_id = ?')
     .get(req.params.id, req.caller.team_id)
   if (!existing) return res.status(404).json({ error: 'Aucune demande de suppression en cours' })
-  db.prepare(
-    'UPDATE documents SET deleted_at = ?, deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?',
-  ).run(now(), req.params.id)
+  db.prepare('UPDATE documents SET deleted_at = ?, deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?').run(
+    now(),
+    req.params.id,
+  )
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json({ ok: true })
 })

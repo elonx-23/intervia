@@ -6,6 +6,42 @@ export interface SignaturePadHandle {
   isEmpty: () => boolean
 }
 
+// Image envoyée : recadrée sur le trait et réduite à 600 px au plus. La zone
+// entière d'un téléphone (écran ×3) pesait 50 à 70 Ko, trop lourd à envoyer
+// avec un mauvais réseau. Le trait reste net dans le PDF (cadre de 44 mm).
+function trimmedSignature(canvas: HTMLCanvasElement) {
+  const { width: w, height: h } = canvas
+  const ctx = canvas.getContext('2d')
+  if (!ctx || !w || !h) return canvas.toDataURL('image/png')
+  const data = ctx.getImageData(0, 0, w, h).data
+  let x0 = w
+  let y0 = h
+  let x1 = -1
+  let y1 = -1
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 20) {
+        if (x < x0) x0 = x
+        if (x > x1) x1 = x
+        if (y < y0) y0 = y
+        if (y > y1) y1 = y
+      }
+    }
+  }
+  if (x1 < 0) return canvas.toDataURL('image/png')
+  const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.04) + 4
+  x0 = Math.max(0, x0 - pad)
+  y0 = Math.max(0, y0 - pad)
+  x1 = Math.min(w, x1 + pad + 1)
+  y1 = Math.min(h, y1 + pad + 1)
+  const scale = Math.min(1, 600 / Math.max(x1 - x0, y1 - y0))
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round((x1 - x0) * scale))
+  out.height = Math.max(1, Math.round((y1 - y0) * scale))
+  out.getContext('2d')?.drawImage(canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height)
+  return out.toDataURL('image/png')
+}
+
 // Zone de signature au doigt (ou à la souris). Le dessin suit exactement le
 // doigt même si la zone change de taille (rotation, barre de Safari) : la
 // toile est redimensionnée en gardant ce qui a déjà été signé.
@@ -108,7 +144,7 @@ export const SignaturePad = React.forwardRef<SignaturePadHandle, { className?: s
           onChangeRef.current?.(false)
         }
       },
-      toDataURL: () => canvasRef.current!.toDataURL('image/png'),
+      toDataURL: () => trimmedSignature(canvasRef.current!),
       isEmpty: () => !hasDrawn.current,
     }))
 

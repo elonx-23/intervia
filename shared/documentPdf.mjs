@@ -30,7 +30,63 @@ import {
   fontSetter,
   frDate,
 } from './pdfParts.mjs'
+import { decode } from 'fast-png'
+
 import { DEVIS_CONSENT, devisMentions, factureMentions } from './legal.mjs'
+
+// Cadre du trait dans l'image de signature (en pixels). Une signature tracée
+// sur téléphone est une grande zone portrait presque vide : imprimée telle
+// quelle dans le cadre (large et bas), elle sortait écrasée au tiers de sa
+// hauteur. null si l'image est illisible ou vide.
+function signatureFrame(dataUrl) {
+  try {
+    const base64 = String(dataUrl).split(',')[1] ?? ''
+    const bytes = typeof Buffer !== 'undefined' ? Buffer.from(base64, 'base64') : Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const { width, height, channels, data } = decode(bytes)
+    let x0 = width
+    let y0 = height
+    let x1 = -1
+    let y1 = -1
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * channels
+        const alpha = channels === 4 ? data[i + 3] : channels === 2 ? data[i + 1] : 255
+        const ink = channels >= 3 ? data[i] + data[i + 1] + data[i + 2] < 600 : data[i] < 200
+        if (alpha > 40 && ink) {
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+      }
+    }
+    return x1 < 0 ? null : { width, height, x0, y0, x1: x1 + 1, y1: y1 + 1 }
+  } catch {
+    return null
+  }
+}
+
+// Signature dans son cadre, proportions respectées : le trait remplit le cadre
+// sans être déformé (le reste de l'image, vide, est coupé).
+function drawSignature(pdf, dataUrl, box) {
+  const f = signatureFrame(dataUrl)
+  if (!f) {
+    pdf.addImage(dataUrl, 'PNG', box.x, box.y, box.w, box.h)
+    return
+  }
+  const pad = Math.max(2, Math.round(Math.max(f.x1 - f.x0, f.y1 - f.y0) * 0.04))
+  const cropW = f.x1 - f.x0 + pad * 2
+  const cropH = f.y1 - f.y0 + pad * 2
+  const scale = Math.min(box.w / cropW, box.h / cropH) // mm par pixel
+  const x = box.x - (f.x0 - pad) * scale
+  const y = box.y + (box.h - cropH * scale) / 2 - (f.y0 - pad) * scale
+  pdf.saveGraphicsState()
+  pdf.rect(box.x, box.y, box.w, box.h, null)
+  pdf.clip()
+  pdf.discardPath()
+  pdf.addImage(dataUrl, 'PNG', x, y, f.width * scale, f.height * scale)
+  pdf.restoreGraphicsState()
+}
 
 export { euro, frDate }
 
@@ -298,7 +354,7 @@ export function renderDocumentPdf({ jsPDF, autoTable, doc, company, logoDataUrl,
     const sigY = ly + 8 + consentH
     if (doc.signature_data) {
       try {
-        pdf.addImage(doc.signature_data, 'PNG', M + 4, sigY, 44, 19)
+        drawSignature(pdf, doc.signature_data, { x: M + 4, y: sigY, w: 44, h: 19 })
       } catch {
         // signature illisible : le cadre reste vide
       }

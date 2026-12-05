@@ -85,7 +85,12 @@ function setState(teamId, patch) {
 
 export function sessionStatus(teamId) {
   const s = sessions.get(teamId)
-  return { status: s?.status ?? 'deconnecte', qr: s?.status === 'qr' ? s.qr : null, me: s?.me ?? null, error: s?.status === 'deconnecte' ? (s?.error ?? null) : null }
+  return {
+    status: s?.status ?? 'deconnecte',
+    qr: s?.status === 'qr' ? s.qr : null,
+    me: s?.me ?? null,
+    error: s?.status === 'deconnecte' ? (s?.error ?? null) : null,
+  }
 }
 
 export async function connect(teamId) {
@@ -118,7 +123,9 @@ export async function connect(teamId) {
   sock.ev.on('messages.upsert', ({ messages = [] }) =>
     rememberChats(
       teamId,
-      messages.filter((m) => !m.key?.fromMe && m.pushName && !m.key?.remoteJid?.endsWith('@g.us')).map((m) => ({ id: m.key.remoteJid, notify: m.pushName })),
+      messages
+        .filter((m) => !m.key?.fromMe && m.pushName && !m.key?.remoteJid?.endsWith('@g.us'))
+        .map((m) => ({ id: m.key.remoteJid, notify: m.pushName })),
     ),
   )
   sock.ev.on('connection.update', async (u) => {
@@ -144,7 +151,25 @@ export async function connect(teamId) {
         console.log(`[whatsapp] connexion coupée (code ${code ?? 'inconnu'}), tentative ${n}/5`)
         if (n >= 5) {
           failures.set(teamId, 0)
-          setState(teamId, { sock: null, status: 'deconnecte', qr: null, error: 'La connexion à WhatsApp a échoué. Réessaie dans un instant.' })
+          setState(teamId, {
+            sock: null,
+            status: 'deconnecte',
+            qr: null,
+            error: 'La connexion à WhatsApp a échoué. Nouvel essai automatique dans 15 minutes.',
+          })
+          // Panne passagère côté WhatsApp (ex. 1er décembre, codes 503 / 405) :
+          // nouvel essai toutes les 15 min tant que la liaison existe — avant,
+          // l'envoi restait coupé jusqu'au redémarrage suivant du serveur.
+          setTimeout(
+            () => {
+              const s = sessions.get(teamId)
+              if (s?.status === 'deconnecte' && !s.sock && fs.existsSync(path.join(authDir(teamId), 'creds.json'))) {
+                console.log('[whatsapp] nouvel essai de connexion automatique')
+                connect(teamId).catch(() => {})
+              }
+            },
+            15 * 60 * 1000,
+          )
           return
         }
         setState(teamId, { sock: null, status: 'connexion' })
