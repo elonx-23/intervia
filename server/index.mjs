@@ -71,6 +71,19 @@ app.use('/api/stripe/webhook', stripeWebhookRouter)
 // Webhooks d'appels de l'opérateur téléphonie : corps brut gardé pour la signature.
 app.use('/api/telnyx', telnyxWebhookRouter)
 app.use(express.json({ limit: '10mb' }))
+
+// Erreurs d'affichage chez les clients (page publique d'un devis / d'une
+// facture, voir src/lib/clientErrors.ts) : une ligne de journal, rien d'autre.
+const clean = (value, max) =>
+  String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .slice(0, max)
+app.post('/api/client-errors', rateLimit({ windowMs: 60 * 60 * 1000, max: 30 }), (req, res) => {
+  console.log(
+    `[client] ${clean(req.body?.where, 40)} : ${clean(req.body?.message, 300)} | ${clean(req.get('user-agent'), 160)} | ${clean(req.body?.stack, 400)}`,
+  )
+  res.status(204).end()
+})
 app.use('/uploads', express.static(uploadsDir))
 
 app.use('/api/auth', authRouter)
@@ -105,10 +118,8 @@ if (fs.existsSync(distDir)) {
   // jamais redemander au serveur. Un fichier introuvable répond 404 (et non
   // la page d'accueil : un ancien onglet aurait sinon reçu du HTML à la place
   // du JS et affiché une page blanche après une mise à jour).
-  app.use(
-    '/assets',
-    express.static(path.join(distDir, 'assets'), { immutable: true, maxAge: '365d' }),
-    (req, res) => res.status(404).type('text/plain').send('Fichier introuvable'),
+  app.use('/assets', express.static(path.join(distDir, 'assets'), { immutable: true, maxAge: '365d' }), (req, res) =>
+    res.status(404).type('text/plain').send('Fichier introuvable'),
   )
   // Le reste (index.html, manifest, icônes) : toujours revérifié, pour que
   // la nouvelle version arrive dès qu'elle est en ligne.
@@ -123,7 +134,7 @@ if (fs.existsSync(distDir)) {
   // ensuite le numéro du document et le nom de l'entreprise dans le titre.
   const indexHtml = () => fs.readFileSync(path.join(distDir, 'index.html'), 'utf8')
   const neutralIcon =
-    "data:image/svg+xml," +
+    'data:image/svg+xml,' +
     encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="6" y="3" width="20" height="26" rx="3" fill="#64748b"/><rect x="10" y="10" width="12" height="2" fill="#fff"/><rect x="10" y="15" width="12" height="2" fill="#fff"/><rect x="10" y="20" width="8" height="2" fill="#fff"/></svg>',
     )

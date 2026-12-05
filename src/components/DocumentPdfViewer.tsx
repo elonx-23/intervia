@@ -1,8 +1,13 @@
-import { Minus, Plus } from 'lucide-react'
+import { ExternalLink, Minus, Plus, RotateCw } from 'lucide-react'
 import * as React from 'react'
 
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+// Version « legacy » de pdf.js : la version moderne appelle des fonctions
+// JavaScript toutes récentes (Map.getOrInsertComputed, Math.sumPrecise…)
+// absentes de Safari sur iOS 18 et plus ancien — le client y voyait « Erreur
+// d'affichage » à la place de son devis. La version legacy les apporte elle-même.
+import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
+import { reportClientError } from '@/lib/clientErrors'
 import type { PseDocument } from '@/lib/documents'
 
 // Rendu du PDF réel en images (canvas, via pdf.js) plutôt que dans un
@@ -16,7 +21,7 @@ const MIN_ZOOM = 1
 const MAX_ZOOM = 5
 const clamp = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 
-type PdfDoc = Awaited<ReturnType<typeof import('pdfjs-dist').getDocument>['promise']>
+type PdfDoc = Awaited<ReturnType<typeof import('pdfjs-dist/legacy/build/pdf.mjs').getDocument>['promise']>
 
 export function DocumentPdfViewer({ doc }: { doc: PseDocument }) {
   const load = React.useCallback(async () => (await import('@/lib/pdf')).generateDocumentPdf(doc), [doc])
@@ -32,6 +37,9 @@ export function PdfViewer({ load }: { load: () => Promise<{ output(type: 'arrayb
   const zoomRef = React.useRef(1)
   const [zoom, setZoom] = React.useState(1)
   const [status, setStatus] = React.useState<'loading' | 'ready' | 'error'>('loading')
+  // Secours si l'aperçu échoue : le même PDF ouvert par le lecteur du téléphone.
+  const [fallbackUrl, setFallbackUrl] = React.useState<string | null>(null)
+  const [attempt, setAttempt] = React.useState(0)
 
   // Dessine toutes les pages à la résolution du zoom (net même zoomé).
   const draw = React.useCallback(async (z: number) => {
@@ -67,23 +75,33 @@ export function PdfViewer({ load }: { load: () => Promise<{ output(type: 'arrayb
 
   React.useEffect(() => {
     let cancelled = false
+    let blobUrl: string | null = null
     setStatus('loading')
+    setFallbackUrl(null)
     zoomRef.current = 1
     setZoom(1)
     ;(async () => {
       const pdf = await load()
-      const pdfjsLib = await import('pdfjs-dist')
+      const bytes = pdf.output('arraybuffer') as ArrayBuffer
+      // Copie gardée avant que pdf.js ne prenne les données (elles partent dans son worker).
+      blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+      if (!cancelled) setFallbackUrl(blobUrl)
+      const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
       pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
-      const pdfDoc = await pdfjsLib.getDocument({ data: pdf.output('arraybuffer') as ArrayBuffer }).promise
+      const pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise
       if (cancelled) return
       pdfRef.current = pdfDoc
       await draw(1)
       if (!cancelled) setStatus('ready')
-    })().catch(() => !cancelled && setStatus('error'))
+    })().catch((e) => {
+      reportClientError('apercu-pdf', e)
+      if (!cancelled) setStatus('error')
+    })
     return () => {
       cancelled = true
+      if (blobUrl) URL.revokeObjectURL(blobUrl)
     }
-  }, [load, draw])
+  }, [load, draw, attempt])
 
   // Redessine en haute résolution une fois le geste terminé.
   React.useEffect(() => {
@@ -173,7 +191,29 @@ export function PdfViewer({ load }: { load: () => Promise<{ output(type: 'arrayb
   return (
     <div className="relative overflow-hidden rounded-xl border border-border bg-white">
       {status === 'loading' && <p className="py-8 text-center text-sm text-muted-foreground">Génération du PDF…</p>}
-      {status === 'error' && <p className="py-8 text-center text-sm text-destructive">Erreur d'affichage.</p>}
+      {status === 'error' && (
+        <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
+          <p className="text-sm text-muted-foreground">L'aperçu ne s'affiche pas sur cet appareil.</p>
+          {fallbackUrl ? (
+            <a
+              href={fallbackUrl}
+              target="_blank"
+              rel="noopener"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground"
+            >
+              <ExternalLink className="size-4" /> Ouvrir le document
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAttempt((n) => n + 1)}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm font-medium"
+            >
+              <RotateCw className="size-4" /> Réessayer
+            </button>
+          )}
+        </div>
+      )}
       <div
         ref={scrollerRef}
         className="max-h-[78dvh] overflow-auto overscroll-contain"

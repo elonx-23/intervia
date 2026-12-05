@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { db, now, uuid } from './db.mjs'
 import { broadcast } from './events.mjs'
+import { notifyAdmin } from './notify.mjs'
 import { getTelephonyConfig } from './ovh.mjs'
 import { toE164 } from './phone.mjs'
 import { recordingsDir } from './telnyx.mjs'
@@ -97,11 +98,21 @@ function teamFor(lineLabel) {
        ORDER BY t.created_at`,
     )
     .all(...emails)
-  const wanted = String(lineLabel ?? '').trim().toLowerCase()
+  const wanted = String(lineLabel ?? '')
+    .trim()
+    .toLowerCase()
   const byName = teams.find((t) => {
     const company = db.prepare('SELECT value FROM settings WHERE key = ?').get(`${t.id}:company`)
     const companyName = company ? String(JSON.parse(company.value)?.name ?? '') : ''
-    return wanted && [t.name, companyName].some((n) => String(n ?? '').trim().toLowerCase() === wanted)
+    return (
+      wanted &&
+      [t.name, companyName].some(
+        (n) =>
+          String(n ?? '')
+            .trim()
+            .toLowerCase() === wanted,
+      )
+    )
   })
   return (byName ?? teams[0])?.id ?? null
 }
@@ -136,7 +147,6 @@ async function pullNotifications() {
 }
 
 // ---------- Fiche de l'appelant → enregistrement ----------
-
 
 // Lignes « [ENTRANT] Mercredi 04 Novembre 2026 à 01:47 : 0:08 <lien d'écoute> ».
 export function parseFicheCalls(html) {
@@ -221,7 +231,11 @@ function recordCall(row, match, recording, callId = uuid()) {
     row.called_at,
     match?.durationSeconds ? new Date(new Date(row.called_at).getTime() + match.durationSeconds * 1000).toISOString() : null,
   )
-  db.prepare("UPDATE pushover_calls SET status = ?, call_id = ? WHERE message_id = ?").run(recording ? 'termine' : 'sans_enregistrement', callId, row.message_id)
+  db.prepare('UPDATE pushover_calls SET status = ?, call_id = ? WHERE message_id = ?').run(
+    recording ? 'termine' : 'sans_enregistrement',
+    callId,
+    row.message_id,
+  )
   if (teamId) broadcast('call_update', { id: callId }, teamId)
 
   const { openaiApiKey } = teamId ? getTelephonyConfig(teamId) : {}
@@ -234,11 +248,50 @@ function recordCall(row, match, recording, callId = uuid()) {
 
 let running = false
 
+// Relève en panne (ex. licence Pushover expirée) : les appels cessent d'être
+// notés sans que personne ne le voie. Après 10 minutes d'échec, l'admin est
+// prévenu dans l'app (au plus une fois toutes les 12 h) ; les tentatives sont
+// espacées et le journal ne répète l'erreur qu'une fois par heure.
+const ALERT_AFTER_MS = 10 * 60 * 1000
+const ALERT_EVERY_MS = 12 * 3600 * 1000
+let failingSince = null
+let nextPullAt = 0
+let lastFailureLogAt = 0
+let lastAlertAt = 0
+
+function onPullFailure(e) {
+  const nowMs = Date.now()
+  failingSince ??= nowMs
+  const licensing = /licens/i.test(e.message)
+  nextPullAt = nowMs + (licensing ? 5 : 1) * 60 * 1000
+  if (nowMs - lastFailureLogAt >= 3600 * 1000) {
+    lastFailureLogAt = nowMs
+    console.log(`[telephonie] relève Pushover échouée : ${e.message}`)
+  }
+  if (nowMs - failingSince < ALERT_AFTER_MS || nowMs - lastAlertAt < ALERT_EVERY_MS) return
+  lastAlertAt = nowMs
+  const body = licensing
+    ? "La licence Pushover de l'appareil Intervia a expiré : vos appels ne sont plus reçus ni notés par l'IA. Achetez la licence « Desktop » (4,99 $, une seule fois) sur pushover.net, rubrique Your Devices → Upgrade Now. Tout repart seul ensuite."
+    : `Intervia ne reçoit plus les notifications de vos appels (Pushover : ${e.message.replace(/^Pushover : /, '')}). Les appels ne sont plus notés par l'IA.`
+  const teams = db.prepare('SELECT DISTINCT team_id FROM pushover_calls WHERE team_id IS NOT NULL').all()
+  for (const { team_id: teamId } of teams) {
+    notifyAdmin(teamId, 'appels_en_panne', "⚠️ Les appels ne sont plus notés par l'IA", body)
+  }
+}
+
 export async function syncPushoverCalls() {
   if (!pushoverConfigured() || running) return
   running = true
   try {
-    await pullNotifications().catch((e) => console.log(`[telephonie] relève Pushover échouée : ${e.message}`))
+    if (Date.now() >= nextPullAt) {
+      try {
+        await pullNotifications()
+        if (failingSince) console.log('[telephonie] relève Pushover rétablie')
+        failingSince = null
+      } catch (e) {
+        onPullFailure(e)
+      }
+    }
     const pending = db
       .prepare(
         "SELECT * FROM pushover_calls WHERE status = 'en_attente' AND fiche_url IS NOT NULL AND team_id IS NOT NULL ORDER BY called_at LIMIT 10",

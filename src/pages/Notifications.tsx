@@ -10,6 +10,7 @@ import {
   MapPin,
   PenLine,
   PhoneIncoming,
+  PhoneOff,
   Receipt,
   Settings2,
   ShieldAlert,
@@ -51,6 +52,7 @@ const KINDS: Record<string, { icon: LucideIcon; tone: Tone; label: string }> = {
   facture_creee: { icon: Receipt, tone: 'green', label: 'Facture' },
   paiement_recu: { icon: Banknote, tone: 'amber', label: 'Paiement' },
   nouvelle_connexion: { icon: ShieldAlert, tone: 'orange', label: 'Sécurité' },
+  appels_en_panne: { icon: PhoneOff, tone: 'red', label: 'Appels' },
 }
 const kindOf = (type: string) => KINDS[type] ?? { icon: Bell, tone: 'slate' as Tone, label: 'Information' }
 
