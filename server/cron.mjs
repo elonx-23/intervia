@@ -8,7 +8,7 @@ import { runScheduledBackup } from './backup.mjs'
 import { deliverPendingPush } from './push.mjs'
 import { generateDocumentPdfBuffer } from './pdf.mjs'
 import { syncAllTeams } from './telephonySync.mjs'
-import { syncPushoverCalls } from './pushoverCalls.mjs'
+import { startPushoverRealtime, syncPushoverCalls } from './pushoverCalls.mjs'
 import { wrapEmail, ctaButton, fallbackLink } from './emailTemplates.mjs'
 
 // Utilisée pour construire le lien de consultation dans les emails envoyés
@@ -55,7 +55,7 @@ function runIntervationReminders() {
 
 const DAILY_MESSAGES = [
   "Le service est ouvert ! Prêt à cartonner aujourd'hui ? 💪",
-  'C\'est parti pour une nouvelle journée de dépannage ! 🔧',
+  "C'est parti pour une nouvelle journée de dépannage ! 🔧",
   'Le service démarre, à toi de jouer ! ⚡',
   'Nouvelle journée, nouvelles interventions. On y va ! 🚀',
   'Le service est ouvert. Reste joignable, les clients comptent sur toi 📞',
@@ -117,10 +117,7 @@ async function runAutoRelances() {
         attachments: [{ filename: `${doc.number}.pdf`, content: pdfBuffer }],
       })
       finishEmail(emailId)
-      db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(
-        now(),
-        doc.id,
-      )
+      db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(now(), doc.id)
       insertNotification(
         'admin',
         null,
@@ -161,8 +158,13 @@ export function startCronJobs() {
   cron.schedule('* * * * *', deliverPendingPush)
   // Relève chez OVH les appels enregistrés (pas de webhook côté OVH).
   cron.schedule('* * * * *', syncAllTeams)
-  // Appels de l'opérateur de l'admin, relevés via ses notifications Pushover.
-  cron.schedule('* * * * *', syncPushoverCalls)
+  // Appels de l'opérateur de l'admin, relevés via ses notifications Pushover :
+  // connexion en temps réel, et passage toutes les 15 s pour récupérer
+  // l'enregistrement d'un appel dès qu'il est terminé.
+  cron.schedule('*/15 * * * * *', () => {
+    startPushoverRealtime()
+    syncPushoverCalls().catch(() => {})
+  })
   cron.schedule('*/30 * * * *', runNotificationsCleanup)
   cron.schedule('0 4 * * *', runLoginAttemptsCleanup, { timezone: 'Europe/Paris' })
   // Sauvegarde complète de la base en pleine nuit, hors heures de service.

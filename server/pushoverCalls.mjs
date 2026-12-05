@@ -211,7 +211,67 @@ async function resolvePending(row) {
   }
   const callId = uuid()
   const recording = match.audioId ? await downloadAudio(ficheUrl, match.audioId, callId) : null
+  if (recording) {
+    const ended = new Date(row.called_at).getTime() + (match.durationSeconds ?? 0) * 1000
+    console.log(`[telephonie] enregistrement récupéré ${Math.max(0, Math.round((Date.now() - ended) / 1000))} s après la fin de l'appel`)
+  }
   recordCall(row, match, recording, callId)
+}
+
+// Appel récent : son enregistrement est cherché toutes les 15 s, pour que l'IA
+// l'écoute dès la fin de l'appel ; plus ancien (appel manqué, sans
+// enregistrement…), toutes les minutes, puis toutes les 5 minutes.
+function dueForCheck(row) {
+  if (!row.last_attempt_at) return true
+  const age = Date.now() - new Date(row.called_at).getTime()
+  const every = age < 30 * 60 * 1000 ? 15 * 1000 : age < 60 * 60 * 1000 ? 60 * 1000 : 5 * 60 * 1000
+  return Date.now() - new Date(row.last_attempt_at).getTime() >= every - 1000
+}
+
+// ---------- Temps réel : connexion WebSocket Pushover ----------
+
+// Pushover prévient à la seconde (« ! ») quand une notification arrive : la
+// relève part tout de suite au lieu d'attendre le passage suivant. La relève
+// régulière reste en place si la connexion tombe.
+const PUSH_SOCKET = 'wss://client.pushover.net/push'
+let socket = null
+let socketRetryAt = 0
+
+export function startPushoverRealtime() {
+  if (!pushoverConfigured() || socket || typeof WebSocket !== 'function' || Date.now() < socketRetryAt) return
+  const ws = new WebSocket(PUSH_SOCKET)
+  ws.binaryType = 'arraybuffer'
+  socket = ws
+  let lastFrameAt = Date.now()
+  // Plus aucun signe de vie (les « # » de maintien) depuis 5 minutes : on rouvre.
+  const watchdog = setInterval(() => Date.now() - lastFrameAt > 5 * 60 * 1000 && ws.close(), 60 * 1000)
+  ws.addEventListener('open', () => {
+    ws.send(`login:${process.env.PUSHOVER_DEVICE_ID}:${process.env.PUSHOVER_CLIENT_SECRET}\n`)
+    console.log('[telephonie] Pushover en temps réel : connecté')
+  })
+  ws.addEventListener('message', (event) => {
+    lastFrameAt = Date.now()
+    const frame = typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data)
+    for (const signal of frame) {
+      if (signal === '!') syncPushoverCalls({ pullNow: true }).catch(() => {})
+      else if (signal === 'R') ws.close()
+      else if (signal === 'E' || signal === 'A') {
+        // Problème durable (licence, appareil désactivé) ou autre session ouverte :
+        // pas de reconnexion immédiate, la relève régulière prend le relais.
+        console.log(
+          `[telephonie] Pushover en temps réel : ${signal === 'E' ? 'erreur durable' : 'autre session ouverte'}, nouvel essai dans 30 min`,
+        )
+        socketRetryAt = Date.now() + 30 * 60 * 1000
+        ws.close()
+      }
+    }
+  })
+  ws.addEventListener('error', () => {})
+  ws.addEventListener('close', () => {
+    clearInterval(watchdog)
+    if (socket === ws) socket = null
+    socketRetryAt = Math.max(socketRetryAt, Date.now() + 30 * 1000)
+  })
 }
 
 function recordCall(row, match, recording, callId = uuid()) {
@@ -279,27 +339,40 @@ function onPullFailure(e) {
   }
 }
 
-export async function syncPushoverCalls() {
-  if (!pushoverConfigured() || running) return
+// Passage toutes les 15 s (voir cron.mjs) : relève des notifications une fois
+// par minute, ou tout de suite quand Pushover signale un nouvel appel ; puis
+// recherche des enregistrements des appels en attente.
+let pullRequested = false
+
+export async function syncPushoverCalls({ pullNow = false } = {}) {
+  if (!pushoverConfigured()) return
+  if (pullNow) pullRequested = true
+  if (running) return
   running = true
   try {
-    if (Date.now() >= nextPullAt) {
-      try {
-        await pullNotifications()
-        if (failingSince) console.log('[telephonie] relève Pushover rétablie')
-        failingSince = null
-      } catch (e) {
-        onPullFailure(e)
+    do {
+      const forced = pullRequested
+      pullRequested = false
+      if (forced || Date.now() >= nextPullAt) {
+        try {
+          nextPullAt = Date.now() + 60 * 1000
+          await pullNotifications()
+          if (failingSince) console.log('[telephonie] relève Pushover rétablie')
+          failingSince = null
+        } catch (e) {
+          onPullFailure(e)
+        }
       }
-    }
-    const pending = db
-      .prepare(
-        "SELECT * FROM pushover_calls WHERE status = 'en_attente' AND fiche_url IS NOT NULL AND team_id IS NOT NULL ORDER BY called_at LIMIT 10",
-      )
-      .all()
-    for (const row of pending) {
-      await resolvePending(row).catch((e) => console.log(`[telephonie] appel ${row.message_id} : ${e.message}`))
-    }
+      const pending = db
+        .prepare(
+          "SELECT * FROM pushover_calls WHERE status = 'en_attente' AND fiche_url IS NOT NULL AND team_id IS NOT NULL ORDER BY called_at LIMIT 10",
+        )
+        .all()
+      for (const row of pending) {
+        if (!dueForCheck(row)) continue
+        await resolvePending(row).catch((e) => console.log(`[telephonie] appel ${row.message_id} : ${e.message}`))
+      }
+    } while (pullRequested)
   } finally {
     running = false
   }
