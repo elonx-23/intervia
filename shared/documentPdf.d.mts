@@ -19,4 +19,5 @@ export function renderDocumentPdf(p: {
   logoDataUrl: string | null
   clauses: { title: string; body: string }[]
   footerLines: string[]
+  photos?: { data: string | Uint8Array; format?: string; width?: number; height?: number; label?: string }[]
 }): jsPDF

@@ -52,6 +52,34 @@ function readLogoDataUrl(logoUrl) {
 
 const legalFooterLines = companyLegalLines
 
+// Photos jointes au devis / à la facture, lues sur le disque (même contrôle de
+// chemin que le logo). Seuls le JPEG et le PNG s'impriment ; une photo trop
+// lourde (ancienne photo en pleine résolution) est laissée de côté pour garder
+// une pièce jointe d'email raisonnable.
+const MAX_PDF_PHOTOS = 12
+const MAX_PHOTO_BYTES = 2.5 * 1024 * 1024
+function readPhoto(url, label) {
+  if (typeof url !== 'string' || !url.startsWith('/uploads/')) return null
+  try {
+    const filePath = path.resolve(uploadsDir, url.replace('/uploads/', ''))
+    if (!filePath.startsWith(path.resolve(uploadsDir) + path.sep)) return null
+    const data = readFileSync(filePath)
+    if (data.length > MAX_PHOTO_BYTES) return null
+    const format = data[0] === 0xff && data[1] === 0xd8 ? 'JPEG' : data[0] === 0x89 && data[1] === 0x50 ? 'PNG' : null
+    return format ? { data: new Uint8Array(data), format, label } : null
+  } catch {
+    return null
+  }
+}
+
+/** Photos à imprimer : celles du devis, puis (facture) celles d'après l'intervention. */
+export function documentPhotoList(doc) {
+  const isFacture = doc.kind === 'facture'
+  return [
+    ...(doc.photos_before ?? []).map((url) => ({ url, label: isFacture ? 'Avant' : undefined })),
+    ...(isFacture ? (doc.photos_after ?? []) : []).map((url) => ({ url, label: 'Après' })),
+  ].slice(0, MAX_PDF_PHOTOS)
+}
 
 // Devis / facture en pièce jointe d'email : même modèle que l'app
 // (shared/documentPdf.mjs), avec les coordonnées de l'équipe émettrice. Le
@@ -67,6 +95,9 @@ export function generateDocumentPdfBuffer(doc) {
     logoDataUrl: readLogoDataUrl(company.logoUrl),
     clauses: legalClauses(company),
     footerLines: legalFooterLines(company),
+    photos: documentPhotoList(doc)
+      .map((p) => readPhoto(p.url, p.label))
+      .filter(Boolean),
   })
   return Buffer.from(pdf.output('arraybuffer'))
 }

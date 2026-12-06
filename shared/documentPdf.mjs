@@ -109,10 +109,12 @@ export function documentTotals(doc) {
  * @param {object} p.doc  devis / facture (items déjà décodés)
  * @param {object} p.company  coordonnées de l'entreprise émettrice
  * @param {string|null} p.logoDataUrl  logo de l'entreprise (data URL) ou null
+ * @param {{data:string|Uint8Array, format?:string, width?:number, height?:number, label?:string}[]} [p.photos]
+ *   photos jointes (JPEG ou PNG), imprimées en grille sous le document
  * @param {{title:string, body:string}[]} p.clauses  conditions générales
  * @param {string[]} p.footerLines  mentions légales du pied de page
  */
-export function renderDocumentPdf({ jsPDF, autoTable, doc, company, logoDataUrl, clauses, footerLines }) {
+export function renderDocumentPdf({ jsPDF, autoTable, doc, company, logoDataUrl, clauses, footerLines, photos = [] }) {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' })
   const isDevis = doc.kind === 'devis'
   const kind = isDevis ? 'DEVIS' : 'FACTURE'
@@ -386,6 +388,67 @@ export function renderDocumentPdf({ jsPDF, autoTable, doc, company, logoDataUrl,
     set(8.6, 'normal', TEXT)
     pdf.text(lines, M, cy + 5)
     cy += 5 + lines.length * 4 + 6
+  }
+
+  // ===== Photos : grille de 3 par rangée, chaque photo entière (sans recadrage) =====
+  const shots = photos
+    .filter((p) => p?.data)
+    .map((p) => {
+      let { width, height } = p
+      if (!width || !height) {
+        try {
+          ;({ width, height } = pdf.getImageProperties(p.data))
+        } catch {
+          // dimensions illisibles : format 4/3 par défaut
+        }
+      }
+      return { ...p, ratio: width && height ? width / height : 4 / 3 }
+    })
+  if (shots.length) {
+    const gap = 5
+    const perRow = 3
+    const cellW = (CONTENT_W - gap * (perRow - 1)) / perRow
+    const maxH = 48
+    const fit = (p) => {
+      let w = cellW
+      let h = w / p.ratio
+      if (h > maxH) {
+        h = maxH
+        w = h * p.ratio
+      }
+      return { ...p, w, h }
+    }
+    const firstRowH = Math.max(...shots.slice(0, perRow).map((p) => fit(p).h)) + 6
+    if (cy + 6 + firstRowH > pageBottom) {
+      pdf.addPage()
+      cy = 20
+    }
+    set(6.8, 'bold', MUTED)
+    pdf.text(`PHOTOS (${shots.length})`, M, cy, { charSpace: 0.35 })
+    cy += 4
+    for (let i = 0; i < shots.length; i += perRow) {
+      const row = shots.slice(i, i + perRow).map(fit)
+      const rowH = Math.max(...row.map((p) => p.h)) + 6
+      if (cy + rowH > pageBottom) {
+        pdf.addPage()
+        cy = 20
+      }
+      row.forEach((p, j) => {
+        const x = M + j * (cellW + gap) + (cellW - p.w) / 2
+        try {
+          pdf.addImage(p.data, p.format || 'JPEG', x, cy, p.w, p.h, undefined, 'FAST')
+          pdf.setDrawColor(...LINE)
+          pdf.setLineWidth(0.25)
+          pdf.rect(x, cy, p.w, p.h, 'S')
+        } catch {
+          // image illisible : ignorée
+        }
+        set(6.8, 'normal', MUTED)
+        pdf.text(p.label || `Photo ${i + j + 1}`, x, cy + p.h + 3.6)
+      })
+      cy += rowH
+    }
+    cy += 4
   }
 
   // ===== Conditions générales : deux colonnes compactes =====

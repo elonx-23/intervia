@@ -29,7 +29,7 @@ import { DocumentPdfViewer } from '@/components/DocumentPdfViewer'
 import { ItemLabelField } from '@/components/ItemLabelField'
 import { LegalClausesCard } from '@/components/LegalClausesCard'
 import { Loader } from '@/components/Loader'
-import { PhotoUploader } from '@/components/PhotoUploader'
+import { MAX_DOCUMENT_PHOTOS, PhotoUploader } from '@/components/PhotoUploader'
 import { SendFab } from '@/components/SendFab'
 import { SignOnDeviceDialog } from '@/components/SignOnDeviceDialog'
 import { Badge } from '@/components/ui/badge'
@@ -110,6 +110,7 @@ export default function FactureEdit() {
     discountType: 'amount' as DiscountType,
     discountValue: 0,
   })
+  const [photosBefore, setPhotosBefore] = React.useState<string[]>([])
   const [photosAfter, setPhotosAfter] = React.useState<string[]>([])
   const [error, setError] = React.useState<string | null>(null)
   const [emailSent, setEmailSent] = React.useState(false)
@@ -157,7 +158,9 @@ export default function FactureEdit() {
       const d = handed?.id === id ? handed : await getDocument(session.sessionId, id)
       setDoc(d)
       setItems(d.items)
+      setPhotosBefore(d.photos_before)
       setPhotosAfter(d.photos_after)
+      if (d.photos_before.length + d.photos_after.length) setPhotoOpen(true)
       setForm({
         clientFirstName: d.client_first_name,
         clientLastName: d.client_last_name,
@@ -198,7 +201,7 @@ export default function FactureEdit() {
       if (saveTimer.current) clearTimeout(saveTimer.current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, items, photosAfter])
+  }, [form, items, photosBefore, photosAfter])
 
   // Dès qu'on referme un article ou qu'on passe à un autre, ceux restés sans
   // titre ou sans prix disparaissent (ils ne sont de toute façon jamais enregistrés).
@@ -317,7 +320,7 @@ export default function FactureEdit() {
         dueDate: form.dueDate || null,
         discountType: form.discountType,
         discountValue: form.discountValue,
-        photosBefore: doc.photos_before,
+        photosBefore,
         photosAfter,
       })
       if (doc.status === 'payee' && financialsChanged()) {
@@ -799,9 +802,29 @@ export default function FactureEdit() {
                     icon={Paperclip}
                     open={photoOpen}
                     onToggle={() => setPhotoOpen((o) => !o)}
-                    label={<span className="text-muted-foreground">Ajouter une photo</span>}
+                    label={
+                      photosBefore.length + photosAfter.length ? (
+                        <span>Photos ({photosBefore.length + photosAfter.length})</span>
+                      ) : (
+                        <span className="text-muted-foreground">Ajouter des photos</span>
+                      )
+                    }
                   >
-                    <PhotoUploader folder="factures-apres" photos={photosAfter} onChange={setPhotosAfter} />
+                    <p className="text-xs font-medium text-muted-foreground">Avant l'intervention</p>
+                    <PhotoUploader
+                      folder="factures-avant"
+                      photos={photosBefore}
+                      onChange={setPhotosBefore}
+                      max={MAX_DOCUMENT_PHOTOS - photosAfter.length}
+                      hint={false}
+                    />
+                    <p className="text-xs font-medium text-muted-foreground">Après l'intervention</p>
+                    <PhotoUploader
+                      folder="factures-apres"
+                      photos={photosAfter}
+                      onChange={setPhotosAfter}
+                      max={MAX_DOCUMENT_PHOTOS - photosBefore.length}
+                    />
                   </CollapsibleRow>
                 </CardContent>
               </Card>

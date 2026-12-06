@@ -151,6 +151,7 @@ export default function DevisEdit() {
       setDoc(d)
       setItems(d.items)
       setPhotosBefore(d.photos_before)
+      if (d.photos_before.length) setPhotoOpen(true)
       setForm({
         clientFirstName: d.client_first_name,
         clientLastName: d.client_last_name,
@@ -701,7 +702,13 @@ export default function DevisEdit() {
                     icon={Paperclip}
                     open={photoOpen}
                     onToggle={() => setPhotoOpen((o) => !o)}
-                    label={<span className="text-muted-foreground">Ajouter une photo</span>}
+                    label={
+                      photosBefore.length ? (
+                        <span>Photos ({photosBefore.length})</span>
+                      ) : (
+                        <span className="text-muted-foreground">Ajouter des photos</span>
+                      )
+                    }
                   >
                     <PhotoUploader folder="devis-avant" photos={photosBefore} onChange={setPhotosBefore} />
                   </CollapsibleRow>

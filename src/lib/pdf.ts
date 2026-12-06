@@ -67,10 +67,45 @@ function drawLogo(pdf: jsPDF, x: number, y: number, logoDataUrl?: string | null,
   pdf.text(initials || 'IN', x + 7, y + 8.5, { align: 'center' })
 }
 
+// Logo chargé une seule fois : chaque aperçu ou partage le réutilise.
+const logoCache = new Map<string, Promise<string | null>>()
+function logoDataUrlFor(url: string | undefined) {
+  if (!url) return Promise.resolve(null)
+  if (!logoCache.has(url)) {
+    logoCache.set(
+      url,
+      loadImageAsDataUrl(url).then((data) => {
+        if (!data) logoCache.delete(url)
+        return data
+      }),
+    )
+  }
+  return logoCache.get(url)!
+}
+
+// Photos imprimées sous le document : celles du devis, puis (facture) celles
+// d'après l'intervention — même liste que le PDF joint aux emails (server/pdf.mjs).
+const MAX_PDF_PHOTOS = 12
+function documentPhotoList(doc: PseDocument) {
+  const isFacture = doc.kind === 'facture'
+  return [
+    ...(doc.photos_before ?? []).map((url) => ({ url, label: isFacture ? 'Avant' : undefined })),
+    ...(isFacture ? (doc.photos_after ?? []) : []).map((url) => ({ url, label: 'Après' })),
+  ].slice(0, MAX_PDF_PHOTOS)
+}
+
 // Devis / facture : même modèle que la pièce jointe des emails
 // (shared/documentPdf.mjs) — ce que voit le client est ce que voit l'app.
 export async function generateDocumentPdf(doc: PseDocument): Promise<jsPDF> {
-  const logoDataUrl = COMPANY.logoUrl ? await loadImageAsDataUrl(COMPANY.logoUrl) : null
+  const [logoDataUrl, photos] = await Promise.all([
+    logoDataUrlFor(COMPANY.logoUrl),
+    Promise.all(
+      documentPhotoList(doc).map(async ({ url, label }) => {
+        const p = await photoForPdf(url)
+        return p ? { data: p.dataUrl, format: 'JPEG', width: p.width, height: p.height, label } : null
+      }),
+    ),
+  ])
   return renderDocumentPdf({
     jsPDF,
     autoTable,
@@ -79,6 +114,7 @@ export async function generateDocumentPdf(doc: PseDocument): Promise<jsPDF> {
     logoDataUrl,
     clauses: legalClauses(),
     footerLines: legalFooterLines(),
+    photos: photos.filter((p) => p !== null),
   })
 }
 
@@ -189,7 +225,7 @@ function photoForPdf(url: string) {
 
 export async function generateReportPdf(report: ReportFull): Promise<jsPDF> {
   const [logoDataUrl, photos] = await Promise.all([
-    COMPANY.logoUrl ? loadImageAsDataUrl(COMPANY.logoUrl) : Promise.resolve(null),
+    logoDataUrlFor(COMPANY.logoUrl),
     Promise.all(report.photos.slice(0, 12).map(photoForPdf)),
   ])
   return renderReportPdf({
