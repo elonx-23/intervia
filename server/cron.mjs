@@ -5,6 +5,7 @@ import cron from 'node-cron'
 import { db, getSetting, now, uuid } from './db.mjs'
 import { sendMail } from './mailer.mjs'
 import { runScheduledBackup } from './backup.mjs'
+import { checkDisk } from './diskUsage.mjs'
 import { deliverPendingPush } from './push.mjs'
 import { generateDocumentPdfBuffer } from './pdf.mjs'
 import { syncAllTeams } from './telephonySync.mjs'
@@ -168,5 +169,16 @@ export function startCronJobs() {
   cron.schedule('*/30 * * * *', runNotificationsCleanup)
   cron.schedule('0 4 * * *', runLoginAttemptsCleanup, { timezone: 'Europe/Paris' })
   // Sauvegarde complète de la base en pleine nuit, hors heures de service.
-  cron.schedule('30 3 * * *', runScheduledBackup, { timezone: 'Europe/Paris' })
+  cron.schedule(
+    '30 3 * * *',
+    () => {
+      // Place vérifiée (et libérée si urgence) avant d'écrire une nouvelle copie de la base.
+      checkDisk()
+      runScheduledBackup()
+    },
+    { timezone: 'Europe/Paris' },
+  )
+  // Espace disque : mesuré au démarrage puis toutes les 6 heures (alerte au-delà de 90 %).
+  checkDisk()
+  cron.schedule('0 */6 * * *', checkDisk)
 }
