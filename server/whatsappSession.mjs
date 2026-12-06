@@ -2,7 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from 'baileys'
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  useMultiFileAuthState,
+} from 'baileys'
 import QRCode from 'qrcode'
 
 import { broadcast } from './events.mjs'
@@ -101,7 +107,12 @@ export async function connect(teamId) {
   // Fonction de la bibliothèque WhatsApp (pas un hook React, malgré son nom).
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const { state, saveCreds } = await useMultiFileAuthState(authDir(teamId))
-  const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }))
+  // Version de WhatsApp Web demandée à WhatsApp lui-même à chaque connexion :
+  // depuis le 1er décembre 2026, celle que publie la bibliothèque est trop
+  // ancienne et WhatsApp refuse la connexion (code 405). Si la demande échoue
+  // (version de secours, isLatest à false), on garde l'ancienne méthode.
+  const web = await fetchLatestWaWebVersion({}).catch(() => null)
+  const { version } = web?.isLatest ? web : await fetchLatestBaileysVersion().catch(() => ({ version: undefined }))
   const sock = makeWASocket({
     version,
     auth: state,

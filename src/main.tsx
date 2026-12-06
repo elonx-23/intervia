@@ -8,6 +8,21 @@ import { initTheme } from './lib/theme.ts'
 // si l'utilisateur a choisi le mode sombre.
 initTheme()
 
+// Page restée ouverte pendant une mise à jour du site : elle réclame d'anciens
+// fichiers qui n'existent plus (« Failed to fetch dynamically imported
+// module »). On recharge alors la page une fois, avec la nouvelle version.
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const key = 'intervia-maj-rechargee'
+    if (sessionStorage.getItem(key) === location.pathname) return
+    sessionStorage.setItem(key, location.pathname)
+  } catch {
+    // stockage indisponible : on recharge quand même (une seule fois par chargement)
+  }
+  event.preventDefault()
+  window.location.reload()
+})
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw-push.js').catch(() => {})
