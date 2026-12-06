@@ -50,10 +50,31 @@ function itemsTotalHT(items) {
   return items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0)
 }
 
-function totalTTC(doc) {
+function totalHT(doc) {
   const ht = itemsTotalHT(JSON.parse(doc.items))
   const remise = doc.discount_value ? (doc.discount_type === 'percent' ? ht * (doc.discount_value / 100) : doc.discount_value) : 0
-  return Math.max(0, ht - remise) * (1 + doc.vat_rate / 100)
+  return Math.max(0, ht - remise)
+}
+
+function totalTTC(doc) {
+  return totalHT(doc) * (1 + doc.vat_rate / 100)
+}
+
+const cents = (n) => Math.round(n * 100) / 100
+const sumTTC = (docs) => docs.reduce((sum, d) => sum + totalTTC(d), 0)
+
+// Devis/factures d'un technicien : ceux des fiches qui lui sont attribuées, ou
+// qu'il a faits lui-même sans fiche (documents.technicien_id). Même règle sur
+// sa page et dans le classement de l'admin : les chiffres se recoupent.
+function technicienDocs(technicienId, teamId, kind, where = '', params = []) {
+  return db
+    .prepare(
+      `SELECT d.*, i.intervention_type FROM documents d
+       LEFT JOIN interventions i ON i.id = d.intervention_id
+       WHERE d.team_id = ? AND d.kind = ? AND d.deleted_at IS NULL
+         AND COALESCE(i.technicien_id, d.technicien_id) = ? ${where}`,
+    )
+    .all(teamId, kind, technicienId, ...params)
 }
 
 statsRouter.get('/admin', requireAdmin, (req, res) => {
@@ -127,7 +148,6 @@ statsRouter.get('/admin', requireAdmin, (req, res) => {
     )
     .all(start, end, start, end, teamId)
 
-  const cents = (n) => Math.round(n * 100) / 100
   res.json({
     total_interventions: totalInterventions,
     ca: cents(ca),
@@ -164,8 +184,7 @@ statsRouter.get('/admin/timeseries', requireAdmin, (req, res) => {
 
   // Formatage en date locale, jamais toISOString() (qui convertit en UTC et
   // décale la date d'un jour la nuit pour un fuseau en avance sur UTC).
-  const isoLocal = (d) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
   const days = []
   const cur = new Date(`${from}T00:00:00`)
@@ -187,14 +206,33 @@ function technicienCounts(technicienId, teamId, from, to) {
   const totalInterventions = db
     .prepare('SELECT COUNT(*) AS c FROM interventions WHERE technicien_id = ? AND team_id = ? AND created_at >= ? AND created_at < ?')
     .get(technicienId, teamId, start, end).c
-  // Terminées dans la période, et leur montant (CA du technicien).
-  const done = db
+  // Terminées dans la période.
+  const terminees = db
     .prepare(
-      `SELECT COUNT(*) AS c, COALESCE(SUM(amount), 0) AS s FROM interventions
+      `SELECT COUNT(*) AS c FROM interventions
        WHERE technicien_id = ? AND team_id = ? AND status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ?`,
     )
-    .get(technicienId, teamId, start, end)
-  return { total_interventions: totalInterventions, ca: done.s, terminees: done.c }
+    .get(technicienId, teamId, start, end).c
+  // Chiffre d'affaires = ses factures émises dans la période (même règle que le
+  // « CA facturé » de l'entreprise) ; encaissé = ses factures payées dans la période.
+  const factures = technicienDocs(technicienId, teamId, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])
+  const ca = sumTTC(factures)
+  const encaisse = sumTTC(
+    technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'payee' AND d.paid_at >= ? AND d.paid_at < ?", [start, end]),
+  )
+  // Devis montrés au client dans la période (un brouillon ne compte pas), et signés.
+  const devis = technicienDocs(technicienId, teamId, 'devis', "AND d.status != 'brouillon' AND d.issue_date BETWEEN ? AND ?", [from, to])
+  return {
+    total_interventions: totalInterventions,
+    terminees,
+    ca: cents(ca),
+    ca_ht: cents(factures.reduce((sum, d) => sum + totalHT(d), 0)),
+    nb_factures: factures.length,
+    panier_moyen: cents(factures.length ? ca / factures.length : 0),
+    encaisse: cents(encaisse),
+    devis_total: devis.length,
+    devis_signes: devis.filter((d) => d.status === 'signe').length,
+  }
 }
 
 // Fenêtre immédiatement précédente, de même durée — sert de base à la
@@ -208,8 +246,7 @@ function previousRange(from, to) {
   prevTo.setDate(prevTo.getDate() - 1)
   const prevFrom = new Date(prevTo)
   prevFrom.setDate(prevFrom.getDate() - (spanDays - 1))
-  const isoLocal = (d) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return { from: isoLocal(prevFrom), to: isoLocal(prevTo) }
 }
 
@@ -224,60 +261,57 @@ statsRouter.get('/technicien', (req, res) => {
   const prevRange = previousRange(from, to)
   const previous = technicienCounts(technicienId, teamId, prevRange.from, prevRange.to)
 
-  // Répartition par secteur d'activité — même requête que l'admin, filtrée
-  // sur ce seul technicien, pour le camembert de sa propre page stats.
-  const [start, end] = bounds(from, to)
-  const bySecteur = db
-    .prepare(
-      `SELECT intervention_type AS type,
-              SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total,
-              COALESCE(SUM(CASE WHEN status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ? THEN amount ELSE 0 END), 0) AS ca
-       FROM interventions
-       WHERE technicien_id = ? AND team_id = ? AND intervention_type != ''
-       GROUP BY intervention_type
-       HAVING total > 0 OR ca > 0
-       ORDER BY ca DESC`,
-    )
-    .all(start, end, start, end, technicienId, teamId)
+  // Reste à encaisser : ses factures émises et pas encore payées (état actuel).
+  const unpaid = technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'emise'")
+
+  // Répartition par type d'intervention : son chiffre facturé de la période,
+  // classé selon le type de la fiche (« Autre » pour une facture sans fiche).
+  const bySecteurMap = new Map()
+  for (const f of technicienDocs(technicienId, teamId, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])) {
+    const type = f.intervention_type || 'Autre'
+    const entry = bySecteurMap.get(type) ?? { type, total: 0, ca: 0 }
+    entry.total += 1
+    entry.ca += totalTTC(f)
+    bySecteurMap.set(type, entry)
+  }
+  const bySecteur = [...bySecteurMap.values()].map((e) => ({ ...e, ca: cents(e.ca) })).sort((a, b) => b.ca - a.ca)
 
   res.json({
-    total_interventions: current.total_interventions,
-    ca: current.ca,
-    terminees: current.terminees,
+    ...current,
     total_interventions_prev: previous.total_interventions,
-    ca_prev: previous.ca,
     terminees_prev: previous.terminees,
+    ca_prev: previous.ca,
+    encaisse_prev: previous.encaisse,
+    nb_factures_prev: previous.nb_factures,
+    panier_moyen_prev: previous.panier_moyen,
+    a_encaisser: cents(sumTTC(unpaid)),
+    nb_a_encaisser: unpaid.length,
     by_secteur: bySecteur,
   })
 })
 
-// Série CA/jour du technicien sur la période — alimente son propre petit
-// graphique (même principe que /admin/timeseries, scopé à ses fiches à lui).
+// Série CA/jour du technicien sur la période : ses factures émises chaque jour
+// (même règle que son chiffre d'affaires ci-dessus).
 statsRouter.get('/technicien/timeseries', (req, res) => {
   if (req.caller.role !== 'technicien') return res.status(403).json({ error: 'Accès refusé' })
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
-  const [startIso, endIso] = bounds(from, to)
-  const rows = db
-    .prepare(
-      `SELECT ${DONE_AT} AS done_at, amount FROM interventions
-       WHERE technicien_id = ? AND team_id = ? AND status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ?`,
-    )
-    .all(req.caller.technicien_id, req.caller.team_id, startIso, endIso)
-  // Regroupé par jour de Paris (pas par jour UTC).
+  const factures = technicienDocs(req.caller.technicien_id, req.caller.team_id, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])
   const byDay = new Map()
-  for (const r of rows) byDay.set(parisDay(r.done_at), (byDay.get(parisDay(r.done_at)) ?? 0) + (r.amount ?? 0))
+  for (const f of factures) {
+    const day = f.issue_date.slice(0, 10)
+    byDay.set(day, (byDay.get(day) ?? 0) + totalTTC(f))
+  }
 
-  const isoLocal = (d) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const isoLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
   const days = []
   const cur = new Date(`${from}T00:00:00`)
   const end = new Date(`${to}T00:00:00`)
   while (cur <= end) {
     const iso = isoLocal(cur)
-    days.push({ date: iso, ca: Math.round((byDay.get(iso) ?? 0) * 100) / 100 })
+    days.push({ date: iso, ca: cents(byDay.get(iso) ?? 0) })
     cur.setDate(cur.getDate() + 1)
   }
   res.json(days)

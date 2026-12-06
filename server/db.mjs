@@ -328,6 +328,11 @@ ensureColumn('technicians', 'email', 'TEXT')
 ensureColumn('technicians', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('interventions', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('documents', 'team_id', 'TEXT REFERENCES teams(id)')
+// Technicien à qui revient le document (ses listes, ses statistiques). Avant,
+// seul l'identifiant de SESSION du créateur le reliait à lui : après une
+// déconnexion, un technicien ne voyait plus ses devis/factures non rattachés
+// à une fiche, et leur chiffre ne lui était plus attribué.
+ensureColumn('documents', 'technicien_id', 'TEXT')
 ensureColumn('notifications', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('push_subscriptions', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('users', 'pending_join_code', 'TEXT')
@@ -346,7 +351,12 @@ ensureColumn('intervention_reports', 'arrival_at', 'TEXT')
 // Rapports d'avant (intervention obligatoire, texte seul) : table reconstruite
 // avec toutes les colonnes ; les lignes existantes sont gardées telles quelles
 // (numéro et coordonnées complétés au démarrage, voir server/reports.mjs).
-if (db.prepare('PRAGMA table_info(intervention_reports)').all().find((c) => c.name === 'intervention_id')?.notnull) {
+if (
+  db
+    .prepare('PRAGMA table_info(intervention_reports)')
+    .all()
+    .find((c) => c.name === 'intervention_id')?.notnull
+) {
   db.exec('PRAGMA foreign_keys = OFF')
   try {
     db.exec(`
@@ -407,6 +417,20 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_team_memberships_team ON team_memberships (team_id);
   CREATE INDEX IF NOT EXISTS idx_calls_team ON calls (team_id, started_at);
   CREATE INDEX IF NOT EXISTS idx_calls_provider ON calls (provider_call_id);
+  CREATE INDEX IF NOT EXISTS idx_documents_technicien ON documents (technicien_id, kind);
+`)
+
+// Rattrapage des documents existants (sans effet une fois fait) : technicien
+// de la fiche rattachée, sinon technicien de la session qui l'a créé, si elle
+// existe encore. Aucun document n'est modifié autrement ni supprimé.
+db.exec(`
+  UPDATE documents SET technicien_id = (SELECT i.technicien_id FROM interventions i WHERE i.id = documents.intervention_id)
+  WHERE technicien_id IS NULL AND intervention_id IS NOT NULL;
+  UPDATE documents SET technicien_id = (
+    SELECT u.technicien_id FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.id = documents.created_by AND u.role = 'technicien'
+  )
+  WHERE technicien_id IS NULL AND created_by IS NOT NULL;
 `)
 
 // Un compte technicien déjà rattaché à une équipe (via l'ancien /join, avant

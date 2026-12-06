@@ -2,12 +2,23 @@ import { apiFetch } from '@/lib/api'
 import type { Intervention } from '@/lib/interventions'
 import type { PseDocument } from '@/lib/documents'
 
-export interface TechnicienBreakdown {
-  technicien_id: string
-  name: string
+// Chiffres d'un technicien sur une période : son « CA » est le total TTC de
+// ses factures émises (celles de ses fiches, ou faites par lui sans fiche).
+export interface TechnicienFigures {
   total_interventions: number
   terminees: number
   ca: number
+  ca_ht: number
+  nb_factures: number
+  panier_moyen: number
+  encaisse: number
+  devis_total: number
+  devis_signes: number
+}
+
+export interface TechnicienBreakdown extends TechnicienFigures {
+  technicien_id: string
+  name: string
 }
 
 export interface SecteurBreakdown {
@@ -31,13 +42,16 @@ export interface AdminStats {
   by_secteur: SecteurBreakdown[]
 }
 
-export interface TechnicienStats {
-  total_interventions: number
-  ca: number
-  terminees: number
+export interface TechnicienStats extends TechnicienFigures {
   total_interventions_prev: number
-  ca_prev: number
   terminees_prev: number
+  ca_prev: number
+  encaisse_prev: number
+  nb_factures_prev: number
+  panier_moyen_prev: number
+  // État actuel (pas lié à la période) : ses factures émises pas encore payées.
+  a_encaisser: number
+  nb_a_encaisser: number
   by_secteur: SecteurBreakdown[]
 }
 

@@ -57,6 +57,19 @@ function toListApi(row) {
   return { ...toApi(rest), has_signature: Boolean(signature) }
 }
 
+// Technicien à qui revient un document : celui de la fiche rattachée, sinon
+// celui du document d'origine (facture tirée d'un devis, copie), sinon le
+// technicien qui le crée. Enregistré sur le document lui-même (voir db.mjs).
+function documentTechnicien(caller, interventionId, inherited = null) {
+  if (interventionId) {
+    const i = db.prepare('SELECT technicien_id FROM interventions WHERE id = ?').get(interventionId)
+    if (i?.technicien_id) return i.technicien_id
+  }
+  if (inherited) return inherited
+  return caller.role === 'technicien' ? (caller.technicien_id ?? null) : null
+}
+const setDocumentTechnicien = (id, technicienId) => db.prepare('UPDATE documents SET technicien_id = ? WHERE id = ?').run(technicienId, id)
+
 // Un article n'est valable qu'avec au minimum un titre et un prix : les lignes
 // incomplètes (ajoutées puis laissées vides) ne sont jamais enregistrées, donc
 // jamais sur le PDF, l'email ni la facture issue d'un devis.
@@ -144,6 +157,7 @@ function canAccess(caller, sessionId, doc) {
   if (doc.team_id !== caller.team_id) return false
   if (caller.role === 'admin') return true
   if (doc.created_by === sessionId) return true
+  if (doc.technicien_id && doc.technicien_id === caller.technicien_id) return true
   if (doc.intervention_id) {
     const i = db.prepare('SELECT technicien_id FROM interventions WHERE id = ?').get(doc.intervention_id)
     if (i && i.technicien_id === caller.technicien_id) return true
@@ -351,10 +365,11 @@ documentsRouter.get('/', (req, res) => {
           .prepare(
             `SELECT d.* FROM documents d
              LEFT JOIN interventions i ON i.id = d.intervention_id
-             WHERE d.kind = ? AND d.team_id = ? AND d.deleted_at IS NULL AND (d.created_by = ? OR i.technicien_id = ?)
+             WHERE d.kind = ? AND d.team_id = ? AND d.deleted_at IS NULL
+               AND (d.created_by = ? OR i.technicien_id = ? OR d.technicien_id = ?)
              ORDER BY d.created_at DESC`,
           )
-          .all(kind, req.caller.team_id, req.sessionId, req.caller.technicien_id)
+          .all(kind, req.caller.team_id, req.sessionId, req.caller.technicien_id, req.caller.technicien_id)
   res.json(rows.map(toListApi))
 })
 
@@ -369,11 +384,12 @@ documentsRouter.get('/unpaid', (req, res) => {
       : db
           .prepare(
             `SELECT d.* FROM documents d
-             JOIN interventions i ON i.id = d.intervention_id
-             WHERE d.kind = 'facture' AND d.status = 'emise' AND d.team_id = ? AND d.deleted_at IS NULL AND i.technicien_id = ?
+             LEFT JOIN interventions i ON i.id = d.intervention_id
+             WHERE d.kind = 'facture' AND d.status = 'emise' AND d.team_id = ? AND d.deleted_at IS NULL
+               AND (i.technicien_id = ? OR d.technicien_id = ?)
              ORDER BY d.created_at DESC`,
           )
-          .all(req.caller.team_id, req.caller.technicien_id)
+          .all(req.caller.team_id, req.caller.technicien_id, req.caller.technicien_id)
   res.json(rows.map(toListApi))
 })
 
@@ -466,10 +482,10 @@ documentsRouter.get('/search-clients', (req, res) => {
           .prepare(
             `SELECT d.* FROM documents d
              LEFT JOIN interventions i ON i.id = d.intervention_id
-             WHERE d.team_id = ? AND d.deleted_at IS NULL AND (d.created_by = ? OR i.technicien_id = ?)
+             WHERE d.team_id = ? AND d.deleted_at IS NULL AND (d.created_by = ? OR i.technicien_id = ? OR d.technicien_id = ?)
              ORDER BY d.created_at DESC`,
           )
-          .all(req.caller.team_id, req.sessionId, req.caller.technicien_id)
+          .all(req.caller.team_id, req.sessionId, req.caller.technicien_id, req.caller.technicien_id)
 
   const latestByKey = new Map()
   for (const row of rows) {
@@ -618,6 +634,7 @@ documentsRouter.post('/', (req, res) => {
     req.sessionId,
     now(),
   )
+  setDocumentTechnicien(id, documentTechnicien(req.caller, b.interventionId ?? null))
 
   // Une facture créée directement (pas via un devis signé, voir /:id/convert
   // plus bas qui fait déjà ce même UPDATE) doit faire passer l'intervention
@@ -707,6 +724,7 @@ documentsRouter.post('/:id/convert', (req, res) => {
     req.sessionId,
     now(),
   )
+  setDocumentTechnicien(id, documentTechnicien(req.caller, devis.intervention_id, devis.technicien_id))
 
   if (devis.intervention_id) {
     db.prepare("UPDATE interventions SET status = 'facturee' WHERE id = ?").run(devis.intervention_id)
@@ -799,6 +817,7 @@ documentsRouter.post('/:id/duplicate', (req, res) => {
     req.sessionId,
     now(),
   )
+  setDocumentTechnicien(id, documentTechnicien(req.caller, src.intervention_id, src.technicien_id))
 
   broadcast('documents_changed', {}, src.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(id)))

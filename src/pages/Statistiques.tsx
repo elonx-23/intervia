@@ -35,6 +35,30 @@ function today() {
   return isoLocalDate(new Date())
 }
 
+const eur = (n: number, digits = 0) => `${n.toLocaleString('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits })} €`
+
+// Périodes en un clic (le choix de dates libre reste en dessous).
+function presetRange(key: 'jour' | 'semaine' | 'mois' | 'mois_dernier' | 'annee'): { from: string; to: string } {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = d.getMonth()
+  if (key === 'jour') return { from: today(), to: today() }
+  if (key === 'semaine') {
+    const monday = new Date(y, m, d.getDate() - ((d.getDay() + 6) % 7))
+    return { from: isoLocalDate(monday), to: today() }
+  }
+  if (key === 'mois_dernier') return { from: isoLocalDate(new Date(y, m - 1, 1)), to: isoLocalDate(new Date(y, m, 0)) }
+  if (key === 'annee') return { from: isoLocalDate(new Date(y, 0, 1)), to: today() }
+  return { from: startOfMonth(), to: today() }
+}
+const PRESETS = [
+  { key: 'jour', label: "Aujourd'hui" },
+  { key: 'semaine', label: 'Cette semaine' },
+  { key: 'mois', label: 'Ce mois' },
+  { key: 'mois_dernier', label: 'Mois dernier' },
+  { key: 'annee', label: 'Cette année' },
+] as const
+
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
     <Card className="py-4">
@@ -64,7 +88,7 @@ function TechRanking({ items }: { items: TechnicienBreakdown[] }) {
             <div key={t.technicien_id} className="flex flex-col gap-1">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate text-sm font-medium">{t.name || 'Sans nom'}</span>
-                <span className="shrink-0 text-sm font-semibold tabular-nums">{t.ca.toFixed(2)} €</span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums">{eur(t.ca, 2)}</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
                 <div
@@ -73,8 +97,8 @@ function TechRanking({ items }: { items: TechnicienBreakdown[] }) {
                 />
               </div>
               <p className="text-xs text-muted-foreground tabular-nums">
-                {t.total_interventions} intervention{t.total_interventions > 1 ? 's' : ''} · {t.terminees} terminée
-                {t.terminees > 1 ? 's' : ''}
+                {t.terminees} terminée{t.terminees > 1 ? 's' : ''} · {t.nb_factures} facture{t.nb_factures > 1 ? 's' : ''} ·{' '}
+                {eur(t.encaisse)} encaissés
               </p>
             </div>
           ))}
@@ -95,7 +119,17 @@ function pctChange(current: number, previous: number): number | null {
 // précédente plutôt que d'afficher un chiffre brut isolé — un technicien
 // voit d'un coup d'œil s'il progresse, pas juste "12 interventions" sans
 // repère pour savoir si c'est bien ou pas.
-function ComparisonCard({ label, current, previous, format }: { label: string; current: number; previous: number; format: (n: number) => string }) {
+function ComparisonCard({
+  label,
+  current,
+  previous,
+  format,
+}: {
+  label: string
+  current: number
+  previous: number
+  format: (n: number) => string
+}) {
   const change = pctChange(current, previous)
   const isNew = previous <= 0 && current > 0
   const up = change !== null && change > 0.5
@@ -138,8 +172,8 @@ function BestDayCallout({ series }: { series: CaPoint[] }) {
       <Flame className="size-5 shrink-0 text-primary" />
       <p>
         Meilleur jour :{' '}
-        <span className="font-semibold">{new Date(best.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span>{' '}
-        avec <span className="font-semibold">{best.ca.toFixed(0)} €</span>
+        <span className="font-semibold">{new Date(best.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span> avec{' '}
+        <span className="font-semibold">{best.ca.toFixed(0)} €</span>
       </p>
     </div>
   )
@@ -206,6 +240,27 @@ export default function Statistiques() {
   return (
     <Page title="Statistiques">
       <div className="flex flex-col gap-4">
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {PRESETS.map((p) => {
+            const r = presetRange(p.key)
+            const active = r.from === from && r.to === to
+            return (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => {
+                  setFrom(r.from)
+                  setTo(r.to)
+                }}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground'
+                }`}
+              >
+                {p.label}
+              </button>
+            )
+          })}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="flex min-w-0 flex-col gap-1">
             <Label className="text-xs">Du</Label>
@@ -245,28 +300,53 @@ export default function Statistiques() {
 
         {!isAdmin && techStats && (
           <>
-            {techStats.total_interventions === 0 ? (
+            {techStats.total_interventions + techStats.terminees + techStats.nb_factures + techStats.devis_total === 0 ? (
               <EmptyState label="Aucune activité pour le moment sur cette période" />
             ) : (
               <>
-                <div className="grid grid-cols-3 gap-3">
+                <Card className="border-primary/30 bg-primary/5 py-4">
+                  <CardContent className="flex flex-col gap-1 px-4">
+                    <span className="text-xs text-muted-foreground">Mon chiffre d'affaires (factures émises, TTC)</span>
+                    <span className="text-3xl font-bold tabular-nums">{eur(techStats.ca)}</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {eur(techStats.ca_ht)} HT · {techStats.nb_factures} facture{techStats.nb_factures > 1 ? 's' : ''}
+                      {techStats.ca_prev > 0 &&
+                        ` · ${techStats.ca >= techStats.ca_prev ? '+' : ''}${(((techStats.ca - techStats.ca_prev) / techStats.ca_prev) * 100).toFixed(0)} % vs période précédente`}
+                    </span>
+                  </CardContent>
+                </Card>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <ComparisonCard label="Encaissé" current={techStats.encaisse} previous={techStats.encaisse_prev} format={(n) => eur(n)} />
                   <ComparisonCard
-                    label="Interventions"
+                    label="Interventions terminées"
+                    current={techStats.terminees}
+                    previous={techStats.terminees_prev}
+                    format={(n) => String(n)}
+                  />
+                  <ComparisonCard
+                    label="Panier moyen"
+                    current={techStats.panier_moyen}
+                    previous={techStats.panier_moyen_prev}
+                    format={(n) => eur(n)}
+                  />
+                  <ComparisonCard
+                    label="Interventions reçues"
                     current={techStats.total_interventions}
                     previous={techStats.total_interventions_prev}
                     format={(n) => String(n)}
                   />
-                  <ComparisonCard
-                    label="CA"
-                    current={techStats.ca}
-                    previous={techStats.ca_prev}
-                    format={(n) => `${n.toFixed(0)} €`}
+                  <StatCard
+                    label="Devis signés"
+                    value={
+                      techStats.devis_total === 0
+                        ? '—'
+                        : `${techStats.devis_signes}/${techStats.devis_total} (${Math.round((techStats.devis_signes / techStats.devis_total) * 100)} %)`
+                    }
                   />
-                  <ComparisonCard
-                    label="Terminées"
-                    current={techStats.terminees}
-                    previous={techStats.terminees_prev}
-                    format={(n) => String(n)}
+                  <StatCard
+                    label={`Reste à encaisser${techStats.nb_a_encaisser ? ` · ${techStats.nb_a_encaisser} facture${techStats.nb_a_encaisser > 1 ? 's' : ''}` : ''}`}
+                    value={eur(techStats.a_encaisser)}
                   />
                 </div>
 
