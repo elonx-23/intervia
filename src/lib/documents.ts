@@ -70,7 +70,10 @@ export interface PseDocument {
   photos_after: string[]
   public_token: string
   signed_at: string | null
-  signature_data: string | null
+  // Image de la signature : seulement dans le document complet (getDocument,
+  // lien client) — les listes ne l'envoient pas et indiquent has_signature.
+  signature_data?: string | null
+  has_signature?: boolean
   paid_at: string | null
   payment_method: string | null
   source_devis_id: string | null
@@ -126,17 +129,10 @@ export function signedDiscountValue(kind: AdjustmentKind, absValue: number) {
 }
 
 export function adjustmentLabel(amount: number): { label: string; sign: '+' | '-'; amount: number } {
-  return amount >= 0
-    ? { label: 'Remise', sign: '-', amount }
-    : { label: 'Majoration', sign: '+', amount: -amount }
+  return amount >= 0 ? { label: 'Remise', sign: '-', amount } : { label: 'Majoration', sign: '+', amount: -amount }
 }
 
-export function totalTTC(
-  items: DocumentItem[],
-  vatRate: number,
-  discountType: DiscountType = 'amount',
-  discountValue = 0,
-) {
+export function totalTTC(items: DocumentItem[], vatRate: number, discountType: DiscountType = 'amount', discountValue = 0) {
   const ht = itemsTotalHT(items)
   const discounted = Math.max(0, ht - discountAmount(ht, discountType, discountValue))
   return discounted * (1 + vatRate / 100)
@@ -150,11 +146,7 @@ export async function createFactureDirect(sessionId: string, input: DocumentInpu
   return apiFetch<PseDocument>('/api/documents', { method: 'POST', sessionId, body: { ...input, kind: 'facture' } })
 }
 
-export async function updateDocument(
-  sessionId: string,
-  id: string,
-  input: DocumentInput & { photosAfter?: string[] },
-) {
+export async function updateDocument(sessionId: string, id: string, input: DocumentInput & { photosAfter?: string[] }) {
   return apiFetch<PseDocument>(`/api/documents/${id}`, { method: 'PATCH', sessionId, body: input })
 }
 

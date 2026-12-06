@@ -47,6 +47,16 @@ function toApi(row) {
   }
 }
 
+// Listes (devis, factures, impayées, corbeille…) : sans l'image de signature,
+// qui pèse jusqu'à 70 Ko par document signé — une liste de factures envoyait
+// jusqu'à 11 Mo au téléphone. Le document complet (GET /:id, lien client)
+// la garde pour le PDF ; la liste indique seulement qu'il est signé.
+function toListApi(row) {
+  if (!row) return row
+  const { signature_data: signature, ...rest } = row
+  return { ...toApi(rest), has_signature: Boolean(signature) }
+}
+
 // Un article n'est valable qu'avec au minimum un titre et un prix : les lignes
 // incomplètes (ajoutées puis laissées vides) ne sont jamais enregistrées, donc
 // jamais sur le PDF, l'email ni la facture issue d'un devis.
@@ -345,7 +355,7 @@ documentsRouter.get('/', (req, res) => {
              ORDER BY d.created_at DESC`,
           )
           .all(kind, req.caller.team_id, req.sessionId, req.caller.technicien_id)
-  res.json(rows.map(toApi))
+  res.json(rows.map(toListApi))
 })
 
 documentsRouter.get('/unpaid', (req, res) => {
@@ -364,7 +374,7 @@ documentsRouter.get('/unpaid', (req, res) => {
              ORDER BY d.created_at DESC`,
           )
           .all(req.caller.team_id, req.caller.technicien_id)
-  res.json(rows.map(toApi))
+  res.json(rows.map(toListApi))
 })
 
 // Devis/factures déjà créés à partir d'une intervention donnée — affichés
@@ -382,7 +392,7 @@ documentsRouter.get('/by-intervention/:interventionId', (req, res) => {
   const rows = db
     .prepare('SELECT * FROM documents WHERE intervention_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
     .all(req.params.interventionId)
-  res.json(rows.map(toApi))
+  res.json(rows.map(toListApi))
 })
 
 // Regroupe tous les devis/factures par client (téléphone comme identifiant
@@ -861,7 +871,7 @@ documentsRouter.get('/trash/list', requireAdmin, (req, res) => {
   const rows = db
     .prepare('SELECT * FROM documents WHERE deleted_at IS NOT NULL AND team_id = ? ORDER BY deleted_at DESC')
     .all(req.caller.team_id)
-  res.json(rows.map(toApi))
+  res.json(rows.map(toListApi))
 })
 
 documentsRouter.post('/trash/restore-all', requireAdmin, (req, res) => {

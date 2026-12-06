@@ -31,9 +31,7 @@ import { normalizeSearch } from '@/lib/utils'
 function matchesSearch(d: PseDocument, query: string) {
   const q = normalizeSearch(query.trim())
   if (!q) return true
-  const haystack = normalizeSearch(
-    [d.client_first_name, d.client_last_name, d.number, d.phone ?? '', d.address ?? ''].join(' '),
-  )
+  const haystack = normalizeSearch([d.client_first_name, d.client_last_name, d.number, d.phone ?? '', d.address ?? ''].join(' '))
   return haystack.includes(q)
 }
 
@@ -55,16 +53,29 @@ function matchesFactureFilter(d: PseDocument, filter: FactureFilter) {
 // (comme les onglets "Estimates"/"Invoices" des apps de facturation), pas
 // une seule page avec un bouton de bascule — ce composant sert les deux,
 // avec un `kind` fixe passé par la route plutôt qu'un état interne.
+// Dernières listes reçues (par équipe et par type) : gardées en mémoire le
+// temps de la session de l'app, pour un affichage immédiat au retour.
+const listCache = new Map<string, { docs: PseDocument[]; reports: Report[] }>()
+
 export function Documents({ kind }: { kind: DocumentKind }) {
   const { session } = useAuth()
-  const [docs, setDocs] = React.useState<PseDocument[] | null>(null)
-  const [reports, setReports] = React.useState<Report[]>([])
+  const cacheKey = `${session?.teamId ?? ''}:${kind}`
+  const [docs, setDocs] = React.useState<PseDocument[] | null>(() => listCache.get(cacheKey)?.docs ?? null)
+  const [reports, setReports] = React.useState<Report[]>(() => listCache.get(cacheKey)?.reports ?? [])
   const [error, setError] = React.useState<string | null>(null)
   const [filter, setFilter] = React.useState<DevisFilter | FactureFilter>('toutes')
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState('')
 
   const isAdmin = session?.role === 'admin'
+
+  // Changement local de la liste (corbeille, restauration…) : le cache suit.
+  const updateDocs = (change: (list: PseDocument[] | null) => PseDocument[] | null) =>
+    setDocs((list) => {
+      const next = change(list)
+      if (next) listCache.set(cacheKey, { docs: next, reports: listCache.get(cacheKey)?.reports ?? [] })
+      return next
+    })
 
   const removeDoc = async (docToDelete: PseDocument) => {
     if (!session) return
@@ -75,7 +86,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     if (!confirm(msg)) return
     try {
       const updated = await deleteDocument(session.sessionId, docToDelete.id)
-      setDocs((list) => list?.map((d) => (d.id === docToDelete.id ? updated : d)).filter((d) => !d.deleted_at) ?? list)
+      updateDocs((list) => list?.map((d) => (d.id === docToDelete.id ? updated : d)).filter((d) => !d.deleted_at) ?? list)
     } catch (e) {
       setError(friendlyError(e, 'Erreur lors de la suppression.'))
     }
@@ -85,7 +96,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     if (!session) return
     try {
       const updated = await cancelDeletionRequest(session.sessionId, doc.id)
-      setDocs((list) => list?.map((d) => (d.id === doc.id ? updated : d)) ?? list)
+      updateDocs((list) => list?.map((d) => (d.id === doc.id ? updated : d)) ?? list)
     } catch (e) {
       setError(friendlyError(e, 'Erreur.'))
     }
@@ -96,7 +107,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     if (!confirm(`Confirmer la suppression définitive de ${doc.number} ?`)) return
     try {
       await confirmDeletion(session.sessionId, doc.id)
-      setDocs((list) => list?.filter((d) => d.id !== doc.id) ?? list)
+      updateDocs((list) => list?.filter((d) => d.id !== doc.id) ?? list)
     } catch (e) {
       setError(friendlyError(e, 'Erreur.'))
     }
@@ -105,24 +116,33 @@ export function Documents({ kind }: { kind: DocumentKind }) {
   const load = React.useCallback(async () => {
     if (!session) return
     try {
-      setDocs(await listDocuments(session.sessionId, kind))
-      // Les rapports d'intervention n'ont pas leur propre onglet — ils
+      // Les deux listes en même temps (avant : l'une après l'autre). Les
+      // rapports d'intervention n'ont pas leur propre onglet — ils
       // s'affichent mélangés à la liste des factures (teinte bleue
       // distincte, voir ReportRow), jamais dans celle des devis.
-      setReports(kind === 'facture' ? await listReports(session.sessionId) : [])
+      const [nextDocs, nextReports] = await Promise.all([
+        listDocuments(session.sessionId, kind),
+        kind === 'facture' ? listReports(session.sessionId) : Promise.resolve([] as Report[]),
+      ])
+      listCache.set(cacheKey, { docs: nextDocs, reports: nextReports })
+      setDocs(nextDocs)
+      setReports(nextReports)
     } catch (e) {
       setError(friendlyError(e, 'Erreur de chargement.'))
     }
-  }, [session, kind])
+  }, [session, kind, cacheKey])
 
   React.useEffect(() => {
-    setDocs(null)
-    setReports([])
+    // Dernière liste connue affichée tout de suite, remplacée dès que la
+    // version à jour arrive (plus d'écran « Chargement… » à chaque retour).
+    const cached = listCache.get(cacheKey)
+    setDocs(cached?.docs ?? null)
+    setReports(cached?.reports ?? [])
     setFilter('toutes')
     setSearch('')
     setSearchOpen(false)
     load()
-  }, [load])
+  }, [load, cacheKey])
 
   // Actualisation en tâche de fond dès qu'un autre appareil (admin ↔
   // technicien) modifie un devis/facture — poussé par le serveur en temps
@@ -131,9 +151,12 @@ export function Documents({ kind }: { kind: DocumentKind }) {
   const silentRefresh = React.useCallback(() => {
     if (!session) return
     listDocuments(session.sessionId, kind)
-      .then(setDocs)
+      .then((next) => {
+        listCache.set(cacheKey, { docs: next, reports: listCache.get(cacheKey)?.reports ?? [] })
+        setDocs(next)
+      })
       .catch(() => {})
-  }, [session, kind])
+  }, [session, kind, cacheKey])
   useLiveEvents(['documents_changed'], silentRefresh)
 
   const filtered = React.useMemo(() => {
@@ -234,13 +257,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
               }
             />
           </div>
-          <Button
-            variant="outline"
-            size="icon"
-            className="shrink-0"
-            onClick={() => setSearchOpen((o) => !o)}
-            aria-label="Rechercher"
-          >
+          <Button variant="outline" size="icon" className="shrink-0" onClick={() => setSearchOpen((o) => !o)} aria-label="Rechercher">
             {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
           </Button>
         </>
@@ -248,12 +265,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     >
       <div className="flex flex-col gap-4">
         {searchOpen && (
-          <Input
-            autoFocus
-            placeholder="Nom, téléphone, adresse, numéro…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <Input autoFocus placeholder="Nom, téléphone, adresse, numéro…" value={search} onChange={(e) => setSearch(e.target.value)} />
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
@@ -266,7 +278,9 @@ export function Documents({ kind }: { kind: DocumentKind }) {
               <div key={group.year} className="flex flex-col gap-2">
                 <div className="flex items-center justify-between px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   <span>{group.year}</span>
-                  <span className="normal-case">{group.total.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</span>
+                  <span className="normal-case">
+                    {group.total.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                  </span>
                 </div>
                 <div className="surface flex flex-col overflow-hidden rounded-2xl">
                   {group.items.map((entry) =>
@@ -290,7 +304,6 @@ export function Documents({ kind }: { kind: DocumentKind }) {
           </div>
         </SwipeToDeleteGroup>
       </div>
-
     </Page>
   )
 }

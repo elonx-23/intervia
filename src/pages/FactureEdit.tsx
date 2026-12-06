@@ -1,6 +1,24 @@
-import { AlertTriangle, ArrowDown, ArrowUp, BellRing, ChevronUp, CirclePlus, Copy, CreditCard, Download, Mail, MessageSquare, Paperclip, PenLine, Settings2, Share2, Trash2, User } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BellRing,
+  ChevronUp,
+  CirclePlus,
+  Copy,
+  CreditCard,
+  Download,
+  Mail,
+  MessageSquare,
+  Paperclip,
+  PenLine,
+  Settings2,
+  Share2,
+  Trash2,
+  User,
+} from 'lucide-react'
 import * as React from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { AddressField } from '@/components/AddressField'
 import { ClientPicker } from '@/components/ClientPicker'
@@ -17,13 +35,7 @@ import { SignOnDeviceDialog } from '@/components/SignOnDeviceDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/NumberInput'
@@ -67,6 +79,10 @@ export default function FactureEdit() {
   const { id } = useParams()
   const { session } = useAuth()
   const navigate = useNavigate()
+  // Facture tout juste créée depuis un devis : le serveur l'a déjà renvoyée
+  // complète avec la transformation — affichée sans second échange réseau.
+  const location = useLocation()
+  const handedDoc = React.useRef((location.state as { doc?: PseDocument } | null)?.doc ?? null)
 
   const [doc, setDoc] = React.useState<PseDocument | null>(null)
   const [tab, setTab] = React.useState<DocumentEditTab>('modifier')
@@ -136,7 +152,9 @@ export default function FactureEdit() {
     if (!session || !id) return
     skipAutosave.current = true
     try {
-      const d = await getDocument(session.sessionId, id)
+      const handed = handedDoc.current
+      handedDoc.current = null
+      const d = handed?.id === id ? handed : await getDocument(session.sessionId, id)
       setDoc(d)
       setItems(d.items)
       setPhotosAfter(d.photos_after)
@@ -191,7 +209,6 @@ export default function FactureEdit() {
     if (pruned.index !== expandedItem) setExpandedItem(pruned.index)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandedItem])
-
 
   // Empêche qu'une sauvegarde automatique déjà "en vol" (déclenchée par le
   // minuteur juste avant qu'on agisse) ne finisse par écraser l'état juste
@@ -509,17 +526,11 @@ export default function FactureEdit() {
                     <div className="grid grid-cols-2 gap-3">
                       <div className="flex flex-col gap-2">
                         <Label>Prénom</Label>
-                        <Input
-                          value={form.clientFirstName}
-                          onChange={(e) => setForm((f) => ({ ...f, clientFirstName: e.target.value }))}
-                        />
+                        <Input value={form.clientFirstName} onChange={(e) => setForm((f) => ({ ...f, clientFirstName: e.target.value }))} />
                       </div>
                       <div className="flex flex-col gap-2">
                         <Label>Nom</Label>
-                        <Input
-                          value={form.clientLastName}
-                          onChange={(e) => setForm((f) => ({ ...f, clientLastName: e.target.value }))}
-                        />
+                        <Input value={form.clientLastName} onChange={(e) => setForm((f) => ({ ...f, clientLastName: e.target.value }))} />
                       </div>
                     </div>
                     <div className="flex flex-col gap-2">
@@ -546,11 +557,7 @@ export default function FactureEdit() {
                     </div>
                     <div className="flex flex-col gap-2">
                       <Label>Email</Label>
-                      <Input
-                        type="email"
-                        value={form.email}
-                        onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                      />
+                      <Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
                     </div>
                   </CollapsibleRow>
                 </CardContent>
@@ -585,7 +592,14 @@ export default function FactureEdit() {
                             <ChevronUp className="size-4" />
                           </Button>
                           <div className="flex items-center gap-1">
-                            <Button variant="ghost" size="icon" className="size-8" disabled={i === 0} onClick={() => moveItem(i, -1)} aria-label="Monter">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              disabled={i === 0}
+                              onClick={() => moveItem(i, -1)}
+                              aria-label="Monter"
+                            >
                               <ArrowUp className="size-4" />
                             </Button>
                             <Button
@@ -633,12 +647,8 @@ export default function FactureEdit() {
                         onClick={() => setExpandedItem(i)}
                         className="liquid flex w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-secondary/40 p-3 text-left"
                       >
-                        <span className="min-w-0 truncate text-sm font-medium">
-                          {item.label || 'Article sans nom'}
-                        </span>
-                        <span className="shrink-0 text-sm font-semibold tabular-nums">
-                          {formatEuro(item.quantity * item.unitPrice)}
-                        </span>
+                        <span className="min-w-0 truncate text-sm font-medium">{item.label || 'Article sans nom'}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums">{formatEuro(item.quantity * item.unitPrice)}</span>
                       </button>
                     ),
                   )}
@@ -724,7 +734,11 @@ export default function FactureEdit() {
                           </SelectContent>
                         </Select>
                       </div>
-                      <NumberInput placeholder="Montant" value={Math.abs(form.discountValue)} onValueChange={(v) => setAbsDiscountValue(Math.abs(v))} />
+                      <NumberInput
+                        placeholder="Montant"
+                        value={Math.abs(form.discountValue)}
+                        onValueChange={(v) => setAbsDiscountValue(Math.abs(v))}
+                      />
                     </div>
 
                     <div className="flex flex-col gap-2">
@@ -736,9 +750,7 @@ export default function FactureEdit() {
                   <div className="flex flex-col gap-2 border-t border-border/70 pt-3 text-sm">
                     <div className="flex items-center justify-between">
                       <span>{remise !== 0 ? adj.label : 'Remise'}</span>
-                      <span>
-                        {remise !== 0 ? `${adj.sign}${adj.amount.toFixed(2)}` : '0,00'} €
-                      </span>
+                      <span>{remise !== 0 ? `${adj.sign}${adj.amount.toFixed(2)}` : '0,00'} €</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Taxe ({form.vatRate}%)</span>

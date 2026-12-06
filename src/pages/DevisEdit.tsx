@@ -1,4 +1,20 @@
-import { ArrowDown, ArrowUp, ChevronUp, CirclePlus, Copy, Download, FileCheck2, Mail, MessageSquare, Paperclip, PenLine, Settings2, Share2, Trash2, User } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronUp,
+  CirclePlus,
+  Copy,
+  Download,
+  FileCheck2,
+  Mail,
+  MessageSquare,
+  Paperclip,
+  PenLine,
+  Settings2,
+  Share2,
+  Trash2,
+  User,
+} from 'lucide-react'
 import * as React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
@@ -122,6 +138,11 @@ export default function DevisEdit() {
     }
   }, [])
 
+  // L'écran facture est téléchargé à l'avance : la transformation l'ouvre sans attente.
+  React.useEffect(() => {
+    import('@/pages/FactureEdit').catch(() => {})
+  }, [])
+
   const load = React.useCallback(async () => {
     if (!session || !id) return
     skipAutosave.current = true
@@ -186,7 +207,6 @@ export default function DevisEdit() {
     if (pruned.index !== expandedItem) setExpandedItem(pruned.index)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandedItem])
-
 
   // Empêche qu'une sauvegarde automatique déjà "en vol" (déclenchée par le
   // minuteur juste avant qu'on agisse) ne finisse par écraser l'état juste
@@ -321,7 +341,7 @@ export default function DevisEdit() {
       // lieu de s'empiler dessus, sinon "retour" ramène sur un devis qui
       // n'existe plus vraiment en tant que tel (converti), et il faut
       // "retour" deux fois pour revenir à l'écran d'avant.
-      navigate(`/factures/${facture.id}/modifier`, { replace: true })
+      navigate(`/factures/${facture.id}/modifier`, { replace: true, state: { doc: facture } })
     } catch (e) {
       setError(friendlyError(e, 'Erreur.'))
       setConverting(false)
@@ -495,10 +515,24 @@ export default function DevisEdit() {
                             <ChevronUp className="size-4" />
                           </Button>
                           <div className="flex items-center gap-1">
-                            <Button variant="ghost" size="icon" className="size-8" disabled={i === 0} onClick={() => moveItem(i, -1)} aria-label="Monter">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              disabled={i === 0}
+                              onClick={() => moveItem(i, -1)}
+                              aria-label="Monter"
+                            >
                               <ArrowUp className="size-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" className="size-8" disabled={i === items.length - 1} onClick={() => moveItem(i, 1)} aria-label="Descendre">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-8"
+                              disabled={i === items.length - 1}
+                              onClick={() => moveItem(i, 1)}
+                              aria-label="Descendre"
+                            >
                               <ArrowDown className="size-4" />
                             </Button>
                             <Button
@@ -539,12 +573,8 @@ export default function DevisEdit() {
                         onClick={() => setExpandedItem(i)}
                         className="liquid flex w-full items-center justify-between gap-2 rounded-xl border border-border/70 bg-secondary/40 p-3 text-left"
                       >
-                        <span className="min-w-0 truncate text-sm font-medium">
-                          {item.label || 'Article sans nom'}
-                        </span>
-                        <span className="shrink-0 text-sm font-semibold tabular-nums">
-                          {formatEuro(item.quantity * item.unitPrice)}
-                        </span>
+                        <span className="min-w-0 truncate text-sm font-medium">{item.label || 'Article sans nom'}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums">{formatEuro(item.quantity * item.unitPrice)}</span>
                       </button>
                     ),
                   )}
@@ -587,11 +617,21 @@ export default function DevisEdit() {
                       </div>
                       <div className="flex min-w-0 flex-col gap-2">
                         <Label>Valide jusqu'au</Label>
-                        <Input type="date" className="w-full min-w-0" value={form.validityDate} onChange={(e) => setForm((f) => ({ ...f, validityDate: e.target.value }))} />
+                        <Input
+                          type="date"
+                          className="w-full min-w-0"
+                          value={form.validityDate}
+                          onChange={(e) => setForm((f) => ({ ...f, validityDate: e.target.value }))}
+                        />
                       </div>
                       <div className="flex min-w-0 flex-col gap-2">
                         <Label>Date d'émission</Label>
-                        <Input type="date" className="w-full min-w-0" value={form.issueDate} onChange={(e) => setForm((f) => ({ ...f, issueDate: e.target.value }))} />
+                        <Input
+                          type="date"
+                          className="w-full min-w-0"
+                          value={form.issueDate}
+                          onChange={(e) => setForm((f) => ({ ...f, issueDate: e.target.value }))}
+                        />
                       </div>
                     </div>
                     <div className="flex flex-col gap-2">
@@ -619,7 +659,11 @@ export default function DevisEdit() {
                           </SelectContent>
                         </Select>
                       </div>
-                      <NumberInput placeholder="Montant" value={Math.abs(form.discountValue)} onValueChange={(v) => setAbsDiscountValue(Math.abs(v))} />
+                      <NumberInput
+                        placeholder="Montant"
+                        value={Math.abs(form.discountValue)}
+                        onValueChange={(v) => setAbsDiscountValue(Math.abs(v))}
+                      />
                     </div>
 
                     <div className="flex flex-col gap-2">
@@ -631,9 +675,7 @@ export default function DevisEdit() {
                   <div className="flex flex-col gap-2 border-t border-border/70 pt-3 text-sm">
                     <div className="flex items-center justify-between">
                       <span>{remise !== 0 ? adj.label : 'Remise'}</span>
-                      <span>
-                        {remise !== 0 ? `${adj.sign}${adj.amount.toFixed(2)}` : '0,00'} €
-                      </span>
+                      <span>{remise !== 0 ? `${adj.sign}${adj.amount.toFixed(2)}` : '0,00'} €</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span>Taxe ({form.vatRate}%)</span>
