@@ -16,7 +16,11 @@ export class PaypalError extends Error {
   }
 }
 
-const BASE = { live: 'https://api-m.paypal.com', sandbox: 'https://api-m.sandbox.paypal.com' }
+// PAYPAL_API_BASE ne sert qu'aux tests locaux (faux serveur PayPal).
+const BASE = {
+  live: process.env.PAYPAL_API_BASE || 'https://api-m.paypal.com',
+  sandbox: process.env.PAYPAL_API_BASE || 'https://api-m.sandbox.paypal.com',
+}
 
 // Jetons d'accès en mémoire (valables ~9 h chez PayPal), par Client ID.
 const tokens = new Map()

@@ -29,6 +29,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_payment_links_team ON payment_links (team_id, created_at);
 `)
 
+// Lien créé automatiquement pour un document (devis envoyé au client).
+try {
+  db.exec('ALTER TABLE payment_links ADD COLUMN document_id TEXT')
+} catch {
+  // colonne déjà présente
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_payment_links_document ON payment_links (document_id)')
+
 export class PaymentError extends Error {}
 
 // ---------- Clés (Réglages → Intégrations) ----------
@@ -132,7 +140,7 @@ async function stripeLinkPaid(key, ref) {
 
 // baseUrl : adresse de l'app vue par l'admin (ex. https://app.intervia.info),
 // pour le lien PayPal /payer/:id.
-export async function createPaymentLink(teamId, userId, { amount, description, provider }, { baseUrl } = {}) {
+export async function createPaymentLink(teamId, userId, { amount, description, provider }, { baseUrl, documentId = null } = {}) {
   const value = Math.round(Number(amount) * 100) / 100
   const label = String(description ?? '').trim().slice(0, 200)
   if (!Number.isFinite(value) || value < 1) throw new PaymentError('Indique un montant d’au moins 1 €.')
@@ -169,9 +177,9 @@ export async function createPaymentLink(teamId, userId, { amount, description, p
   }
 
   db.prepare(
-    `INSERT INTO payment_links (id, team_id, provider, amount, currency, description, url, provider_ref, status, created_by, created_at)
-     VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, 'en_attente', ?, ?)`,
-  ).run(id, teamId, chosen, value, label, created.url, created.ref, userId, now())
+    `INSERT INTO payment_links (id, team_id, provider, amount, currency, description, url, provider_ref, status, created_by, created_at, document_id)
+     VALUES (?, ?, ?, ?, 'EUR', ?, ?, ?, 'en_attente', ?, ?, ?)`,
+  ).run(id, teamId, chosen, value, label, created.url, created.ref, userId, now(), documentId)
   return db.prepare('SELECT * FROM payment_links WHERE id = ?').get(id)
 }
 
@@ -220,4 +228,33 @@ export function cancelPaymentLink(teamId, id) {
     new Stripe(keys.stripeSecretKey).paymentLinks.update(link.provider_ref, { active: false }).catch(() => {})
   }
   db.prepare("UPDATE payment_links SET status = 'annule' WHERE id = ? AND status = 'en_attente'").run(id)
+}
+
+// Lien de paiement d'un devis qu'on envoie au client : le bouton « Payer » de
+// l'e-mail. Montant = total TTC du devis, calculé côté serveur. Un seul lien
+// vivant par devis : renvoyer le devis réutilise le même lien tant que le
+// montant n'a pas changé, sinon l'ancien est annulé et un nouveau créé.
+// Renvoie null — sans jamais faire échouer l'envoi de l'e-mail — quand aucun
+// moyen de paiement n'est relié, que le montant est hors limites, que le devis
+// est déjà réglé, ou que le prestataire refuse.
+export async function paymentLinkForDocument(doc, amount, userId, { baseUrl }) {
+  const teamId = doc.team_id
+  const value = Math.round(Number(amount) * 100) / 100
+  if (!integrationsOverview(teamId).defaultProvider) return null
+  if (!Number.isFinite(value) || value < 1 || value > 50000) return null
+
+  const links = db.prepare('SELECT * FROM payment_links WHERE team_id = ? AND document_id = ?').all(teamId, doc.id)
+  if (links.some((l) => l.status === 'paye')) return null
+
+  const open = links.filter((l) => l.status === 'en_attente')
+  const same = open.find((l) => l.amount === value)
+  for (const l of open) if (l !== same) cancelPaymentLink(teamId, l.id)
+  if (same) return same
+
+  try {
+    return await createPaymentLink(teamId, userId, { amount: value, description: `Devis ${doc.number}` }, { baseUrl, documentId: doc.id })
+  } catch (e) {
+    console.log(`[paiement] lien du devis ${doc.number} non créé : ${e.message}`)
+    return null
+  }
 }

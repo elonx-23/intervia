@@ -54,6 +54,16 @@ export function ctaButton(label, link) {
     </p>`
 }
 
+// Bouton « Payer » : vert, pour ne pas se confondre avec le bouton principal
+// (consulter / signer), avec la mention de paiement sécurisé dessous.
+export function payButton(label, link) {
+  return `
+    <p style="text-align: center; margin: 4px 0 6px;">
+      <a href="${link}" style="background: linear-gradient(135deg, #16a34a, #15803d); color: #ffffff; text-decoration: none; padding: 13px 30px; border-radius: 999px; font-weight: 600; font-size: 14px; display: inline-block; box-shadow: 0 4px 12px -2px rgba(22,163,74,0.4);">${label}</a>
+    </p>
+    <p style="text-align: center; color: ${MUTED_COLOR}; font-size: 12px; margin: 0 0 18px;">Paiement sécurisé par carte bancaire ou PayPal</p>`
+}
+
 export function fallbackLink(link) {
   return `
     <p style="color: ${MUTED_COLOR}; font-size: 12px; margin-top: 24px;">

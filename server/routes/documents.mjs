@@ -21,7 +21,8 @@ import {
 } from '../emailTracking.mjs'
 import { broadcast } from '../events.mjs'
 import { rateLimit } from '../rateLimit.mjs'
-import { wrapEmail, ctaButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
+import { wrapEmail, ctaButton, payButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
+import { paymentLinkForDocument } from '../paymentLinks.mjs'
 
 export const documentsRouter = Router()
 
@@ -136,7 +137,7 @@ function escapeHtml(value) {
 // Email avec un vrai bouton d'action (pas juste un lien texte nu) — style
 // inline requis pour un rendu correct dans les clients mail (Gmail, Outlook…
 // n'appliquent pas de <style> externe).
-function emailHtml({ greeting, intro, ctaLabel, ctaLink, outro, brandName, pixel }) {
+function emailHtml({ greeting, intro, ctaLabel, ctaLink, payLabel, payLink, outro, brandName, pixel }) {
   return wrapEmail({
     brandName: brandName ?? '',
     preheader: intro.replace(/<[^>]+>/g, ''),
@@ -144,6 +145,7 @@ function emailHtml({ greeting, intro, ctaLabel, ctaLink, outro, brandName, pixel
       <p>Bonjour ${escapeHtml(greeting)},</p>
       <p>${intro}</p>
       ${ctaButton(ctaLabel, ctaLink)}
+      ${payLink ? payButton(payLabel, payLink) : ''}
       ${outro ? `<p>${outro}</p>` : ''}
       ${fallbackLink(ctaLink)}
       ${pixel ?? ''}`,
@@ -163,6 +165,15 @@ function canAccess(caller, sessionId, doc) {
     if (i && i.technicien_id === caller.technicien_id) return true
   }
   return false
+}
+
+// Adresse de l'app vue du client (https derrière le proxy de l'hébergeur) — pour
+// les liens de paiement, qui doivent toujours être en https en production.
+function publicBaseUrl(req) {
+  const proto = String(req.get('x-forwarded-proto') ?? req.protocol)
+    .split(',')[0]
+    .trim()
+  return req.get('host') ? `${proto}://${req.get('host')}` : process.env.PUBLIC_URL
 }
 
 // Ouverture d'un email de devis/facture (image invisible, voir emailTracking.mjs).
@@ -321,6 +332,14 @@ documentsRouter.post('/:id/email', externalActionLimiter, async (req, res) => {
     entreprise: companyName(doc.team_id),
   })
 
+  // Devis : un lien de paiement est créé tout seul (si PayPal ou Stripe est
+  // relié) et devient le bouton « Payer » de l'e-mail. Jamais bloquant : sans
+  // lien, l'e-mail part comme avant.
+  const payLink =
+    doc.kind === 'devis'
+      ? await paymentLinkForDocument(doc, totalTTC(doc), req.caller.user_id, { baseUrl: publicBaseUrl(req) })
+      : null
+
   try {
     const pdfBuffer = generateDocumentPdfBuffer(toApi(doc))
     await sendMail({
@@ -333,6 +352,8 @@ documentsRouter.post('/:id/email', externalActionLimiter, async (req, res) => {
         intro: introText,
         ctaLabel,
         ctaLink: link,
+        payLabel: payLink ? `Payer ${ttc.replace('.', ',')} € en ligne` : undefined,
+        payLink: payLink?.url,
         pixel: trackingPixel(baseUrl, emailId),
       }),
       attachments: [{ filename: `${doc.number}.pdf`, content: pdfBuffer }],
