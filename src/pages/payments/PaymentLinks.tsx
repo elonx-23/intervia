@@ -1,7 +1,7 @@
 import { Check, Copy, Download, Link2, Loader2, MessageCircle, MessageSquare, QrCode, Share2, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import * as React from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 import { Page } from '@/components/layout/Page'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
@@ -18,9 +18,9 @@ import {
   PROVIDER_LABEL,
   cancelPaymentLink,
   createPaymentLink,
-  getPaymentStatus,
+  getIntegrations,
   listPaymentLinks,
-  type PaymentStatus,
+  type IntegrationsOverview,
   type PaymentLink,
   type PaymentProvider,
 } from '@/lib/payments'
@@ -112,13 +112,10 @@ function LinkResult({ link, onClose }: { link: PaymentLink; onClose?: () => void
 // dessous, les liens déjà créés et leur état (payé / en attente).
 export default function PaymentLinks() {
   const { session } = useAuth()
-  const isAdmin = session?.role === 'admin'
-  // Depuis une fiche : le montant et le motif arrivent déjà remplis.
-  const [params] = useSearchParams()
-  const [integrations, setIntegrations] = React.useState<PaymentStatus | null>(null)
+  const [integrations, setIntegrations] = React.useState<IntegrationsOverview | null>(null)
   const [links, setLinks] = React.useState<PaymentLink[]>([])
-  const [amount, setAmount] = React.useState(() => Math.max(0, Number(params.get('montant')) || 0))
-  const [description, setDescription] = React.useState(() => params.get('motif') ?? '')
+  const [amount, setAmount] = React.useState(0)
+  const [description, setDescription] = React.useState('')
   const [provider, setProvider] = React.useState<PaymentProvider | null>(null)
   const [created, setCreated] = React.useState<PaymentLink | null>(null)
   const [shown, setShown] = React.useState<PaymentLink | null>(null)
@@ -134,7 +131,7 @@ export default function PaymentLinks() {
 
   React.useEffect(() => {
     if (!session) return
-    getPaymentStatus(session.sessionId)
+    getIntegrations(session.sessionId)
       .then((d) => {
         setIntegrations(d)
         setProvider(d.defaultProvider)
@@ -177,30 +174,18 @@ export default function PaymentLinks() {
   return (
     <Page title="Lien de paiement">
       <div className="flex flex-col gap-4">
-        {integrations && !integrations.canCollect && (
+        {integrations && !connected && (
           <Card>
             <CardContent className="flex flex-col gap-2">
-              {isAdmin ? (
-                <>
-                  <p className="text-sm">Pour créer des liens de paiement, relie d'abord ton compte Stripe ou PayPal.</p>
-                  <Button asChild className="w-fit">
-                    <Link to="/reglages/integrations">Ouvrir Réglages → Intégrations</Link>
-                  </Button>
-                </>
-              ) : (
-                <p className="text-sm">Ton administrateur n'a pas activé l'encaissement par les techniciens.</p>
-              )}
+              <p className="text-sm">Pour créer des liens de paiement, relie d'abord ton compte Stripe ou PayPal.</p>
+              <Button asChild className="w-fit">
+                <Link to="/reglages/integrations">Ouvrir Réglages → Intégrations</Link>
+              </Button>
             </CardContent>
           </Card>
         )}
 
-        {integrations?.canCollect && !isAdmin && integrations.maxAmount != null && (
-          <p className="text-xs text-muted-foreground">
-            Tu encaisses pour l'entreprise : l'argent arrive sur son compte. Maximum {euros(integrations.maxAmount)} par encaissement.
-          </p>
-        )}
-
-        {connected && integrations?.canCollect && !created && (
+        {connected && !created && (
           <Card>
             <CardContent className="flex flex-col gap-3">
               {both && provider && (
@@ -264,7 +249,6 @@ export default function PaymentLinks() {
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         {l.description} · {PROVIDER_LABEL[l.provider]} · {l.status === 'paye' && l.paid_at ? `payé le ${when(l.paid_at)}` : when(l.created_at)}
-                        {isAdmin && l.created_by_role === 'technicien' && l.created_by_name ? ` · par ${l.created_by_name}` : ''}
                       </p>
                     </button>
                     <Button variant="ghost" size="icon" className="size-8" onClick={() => setShown(l)} aria-label="Afficher le QR code">

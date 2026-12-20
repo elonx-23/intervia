@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming, QrCode } from 'lucide-react'
+import { Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
 import * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -22,7 +22,6 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
-import { useCanCollect } from '@/hooks/useCanCollect'
 import { useAuth } from '@/lib/auth'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import {
@@ -51,7 +50,6 @@ import { formatPhone } from '@/lib/utils'
 export default function InterventionDetail() {
   const { id } = useParams()
   const { session } = useAuth()
-  const canCollect = useCanCollect()
   const navigate = useNavigate()
   const isAdmin = session?.role === 'admin'
   const [creatingDevis, setCreatingDevis] = React.useState(false)
@@ -309,19 +307,6 @@ export default function InterventionDetail() {
             </div>
           )}
         </div>
-
-        {/* Technicien autorisé par l'admin : encaisser le client sur place (lien + QR code). */}
-        {!isAdmin && canCollect && (
-          <Button asChild variant="outline" size="sm" className="w-full">
-            <Link
-              to={`/paiements?montant=${intervention.amount ?? ''}&motif=${encodeURIComponent(
-                `${intervention.reference} · ${[intervention.client_first_name, intervention.client_last_name].filter(Boolean).join(' ')}`.trim(),
-              )}`}
-            >
-              <QrCode className="size-4 text-tone-amber" /> Encaisser le client
-            </Link>
-          </Button>
-        )}
 
         {isAdmin && <WhatsAppShareStatus intervention={intervention} refreshKey={shareKey} />}
 

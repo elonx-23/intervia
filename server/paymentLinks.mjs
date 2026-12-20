@@ -3,7 +3,7 @@ import Stripe from 'stripe'
 import { euro } from '../shared/documentPdf.mjs'
 import { db, getSetting, now, setSetting, uuid } from './db.mjs'
 import { broadcast } from './events.mjs'
-import { notifyAdmin, notifyTechnicien } from './notify.mjs'
+import { notifyAdmin } from './notify.mjs'
 import { checkPaypalKeys, detectPaypalEnv, settlePaypalOrder } from './paypal.mjs'
 
 // Liens de paiement de l'entreprise (montant libre + motif), encaissés sur
@@ -61,45 +61,6 @@ export function integrationsOverview(teamId) {
     stripe: { connected: stripe, key: mask(i.stripeSecretKey), mode: i.stripeSecretKey?.includes('_test_') ? 'test' : stripe ? 'live' : null },
     paypal: { connected: paypal, clientId: mask(i.paypalClientId), mode: paypal ? (i.paypalEnv === 'sandbox' ? 'test' : 'live') : null },
     defaultProvider: [i.defaultProvider, 'stripe', 'paypal'].find(isConnected) ?? null,
-    techniciansCanCollect: Boolean(i.techniciansCanCollect),
-    techniciansMaxAmount: technicianMaxAmount(teamId),
-  }
-}
-
-// ---------- Encaissement par les techniciens ----------
-
-const DEFAULT_TECHNICIAN_MAX = 3000
-
-// Plafond d'un encaissement fait par un technicien (réglé par l'admin).
-export function technicianMaxAmount(teamId) {
-  const v = Number(getIntegrations(teamId).techniciansMaxAmount)
-  return Number.isFinite(v) && v >= 1 ? v : DEFAULT_TECHNICIAN_MAX
-}
-
-export function setTechnicianCollection(teamId, { enabled, maxAmount } = {}) {
-  const i = { ...getIntegrations(teamId) }
-  if (typeof enabled === 'boolean') i.techniciansCanCollect = enabled
-  if (maxAmount !== undefined) {
-    const v = Math.round(Number(maxAmount))
-    if (!Number.isFinite(v) || v < 1 || v > 50000) throw new PaymentError('Plafond invalide : entre 1 et 50 000 €.')
-    i.techniciansMaxAmount = v
-  }
-  setSetting('integrations', i, teamId)
-}
-
-// Ce que l'utilisateur courant peut faire (jamais de clé) : relié ou non, et
-// peut-il créer des liens (admin : dès qu'un moyen est relié ; technicien :
-// seulement si l'admin l'a autorisé).
-export function paymentStatus(teamId, role) {
-  const o = integrationsOverview(teamId)
-  const connected = o.stripe.connected || o.paypal.connected
-  return {
-    connected,
-    defaultProvider: o.defaultProvider,
-    stripe: { connected: o.stripe.connected, mode: o.stripe.mode },
-    paypal: { connected: o.paypal.connected, mode: o.paypal.mode },
-    canCollect: connected && (role === 'admin' || (role === 'technicien' && o.techniciansCanCollect)),
-    maxAmount: role === 'admin' ? null : o.techniciansMaxAmount,
   }
 }
 
@@ -229,39 +190,17 @@ export function markLinkPaid(link, { paidAt = null, ref = null, notify = false }
     .prepare("UPDATE payment_links SET status = 'paye', paid_at = ?, provider_ref = COALESCE(?, provider_ref) WHERE id = ? AND status = 'en_attente'")
     .run(paidAt || now(), ref, link.id)
   if (!r.changes) return
-  if (notify) {
-    // Lien créé par un technicien : l'admin voit qui l'a encaissé, et le
-    // technicien est prévenu que son client a payé.
-    const creator = link.created_by
-      ? db
-          .prepare("SELECT technicien_id, NULLIF(TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')), '') AS name FROM users WHERE id = ? AND role = 'technicien'")
-          .get(link.created_by)
-      : null
-    notifyAdmin(
-      link.team_id,
-      'paiement_recu',
-      '💶 Paiement reçu',
-      `${euro(link.amount)} · ${link.description}${creator?.name ? ` · encaissé par ${creator.name}` : ''}`,
-      { payment_link_id: link.id },
-    )
-    if (creator?.technicien_id) {
-      notifyTechnicien(creator.technicien_id, link.team_id, 'paiement_recu', '💶 Paiement reçu', `${euro(link.amount)} · ${link.description}`, {
-        payment_link_id: link.id,
-      })
-    }
-  }
+  if (notify) notifyAdmin(link.team_id, 'paiement_recu', '💶 Paiement reçu', `${euro(link.amount)} · ${link.description}`, { payment_link_id: link.id })
   broadcast('payments_changed', {}, link.team_id)
 }
 
 // Liste des liens ; l'état « payé » des plus récents est revérifié chez le prestataire.
-export async function listPaymentLinks(teamId, { createdBy = null } = {}) {
+export async function listPaymentLinks(teamId) {
   const keys = getIntegrations(teamId)
   const pp = paypalKeys(teamId)
   const pending = db
-    .prepare(
-      "SELECT * FROM payment_links WHERE team_id = ? AND status = 'en_attente' AND (? IS NULL OR created_by = ?) ORDER BY created_at DESC LIMIT 15",
-    )
-    .all(teamId, createdBy, createdBy)
+    .prepare("SELECT * FROM payment_links WHERE team_id = ? AND status = 'en_attente' ORDER BY created_at DESC LIMIT 15")
+    .all(teamId)
   await Promise.all(
     pending.map(async (l) => {
       try {
@@ -278,20 +217,12 @@ export async function listPaymentLinks(teamId, { createdBy = null } = {}) {
       }
     }),
   )
-  return db
-    .prepare(
-      `SELECT l.*, u.role AS created_by_role,
-              NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), '') AS created_by_name
-       FROM payment_links l LEFT JOIN users u ON u.id = l.created_by
-       WHERE l.team_id = ? AND (? IS NULL OR l.created_by = ?)
-       ORDER BY l.created_at DESC LIMIT 100`,
-    )
-    .all(teamId, createdBy, createdBy)
+  return db.prepare('SELECT * FROM payment_links WHERE team_id = ? ORDER BY created_at DESC LIMIT 100').all(teamId)
 }
 
-export function cancelPaymentLink(teamId, id, { createdBy = null } = {}) {
+export function cancelPaymentLink(teamId, id) {
   const link = db.prepare('SELECT * FROM payment_links WHERE id = ? AND team_id = ?').get(id, teamId)
-  if (!link || (createdBy && link.created_by !== createdBy)) throw new PaymentError('Lien introuvable.')
+  if (!link) throw new PaymentError('Lien introuvable.')
   const keys = getIntegrations(teamId)
   if (link.provider === 'stripe' && keys.stripeSecretKey && link.provider_ref && link.status === 'en_attente') {
     new Stripe(keys.stripeSecretKey).paymentLinks.update(link.provider_ref, { active: false }).catch(() => {})

@@ -23,7 +23,6 @@ import { LogoutDialog } from '@/components/layout/LogoutDialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useCreateActions } from '@/hooks/useCreateActions'
-import { useCanCollect } from '@/hooks/useCanCollect'
 import { useCurrentTeam } from '@/hooks/useCurrentTeam'
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications'
 import { useAuth } from '@/lib/auth'
@@ -46,7 +45,7 @@ interface SidebarGroup {
   items: SidebarItem[]
 }
 
-function groupsFor(isAdmin: boolean, canCollect: boolean): SidebarGroup[] {
+function groupsFor(isAdmin: boolean): SidebarGroup[] {
   if (isAdmin) {
     return [
       {
@@ -88,7 +87,6 @@ function groupsFor(isAdmin: boolean, canCollect: boolean): SidebarGroup[] {
       items: [
         { to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis },
         { to: '/factures', label: 'Factures', icon: ReceiptEuro, tone: SECTION_TONE.factures },
-        ...(canCollect ? [{ to: '/paiements', label: 'Encaisser un client', icon: QrCode, tone: SECTION_TONE.paiements }] : []),
       ],
     },
   ]
@@ -145,7 +143,6 @@ export function DesktopSidebar() {
   const isAdmin = session?.role === 'admin'
   const unread = useUnreadNotifications()
   const currentTeam = useCurrentTeam()
-  const canCollect = useCanCollect()
   const { actions, aiOpen, setAiOpen, creating } = useCreateActions()
   const [logoutOpen, setLogoutOpen] = React.useState(false)
 
@@ -187,7 +184,7 @@ export function DesktopSidebar() {
       </div>
 
       <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-2" aria-label="Navigation principale">
-        {groupsFor(isAdmin, canCollect).map((group) => (
+        {groupsFor(isAdmin).map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
             <p className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{group.label}</p>
             {group.items.map((item) => (
