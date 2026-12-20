@@ -112,6 +112,8 @@ function AppRoutes() {
             <Route path="/rapports/nouveau" element={<RapportCreate />} />
             <Route path="/rapports/:id" element={<RapportEdit />} />
 
+            {/* Admin, et techniciens autorisés par l'admin (le serveur tranche). */}
+            <Route path="/paiements" element={<PaymentLinks />} />
             <Route path="/reglages" element={<Settings />} />
             <Route path="/reglages/compte" element={<AccountSettings />} />
             <Route path="/reglages/theme" element={<ThemeSettings />} />
@@ -135,7 +137,6 @@ function AppRoutes() {
                 <Route path="/reglages/region" element={<RegionSettings />} />
                 <Route path="/reglages/whatsapp" element={<WhatsAppSettings />} />
                 <Route path="/reglages/integrations" element={<IntegrationsSettings />} />
-                <Route path="/paiements" element={<PaymentLinks />} />
                 <Route path="/reglages/securite" element={<SecuritySettings />} />
                 <Route path="/reglages/sauvegardes" element={<BackupSettings />} />
               </>

@@ -1,10 +1,11 @@
-import { CheckCircle2, CreditCard, Loader2, Wallet } from 'lucide-react'
+import { CheckCircle2, CreditCard, Loader2, UserCheck, Wallet } from 'lucide-react'
 import * as React from 'react'
 
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import {
@@ -13,6 +14,7 @@ import {
   savePaypal,
   saveStripe,
   setDefaultProvider,
+  setTechnicianCollection,
   type IntegrationsOverview,
   type PaymentProvider,
 } from '@/lib/payments'
@@ -28,11 +30,15 @@ export default function IntegrationsSettings() {
   const [paypalSecret, setPaypalSecret] = React.useState('')
   const [busy, setBusy] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
+  const [maxAmount, setMaxAmount] = React.useState('')
 
   React.useEffect(() => {
     if (!session) return
     getIntegrations(session.sessionId)
-      .then(setData)
+      .then((d) => {
+        setData(d)
+        setMaxAmount(String(d.techniciansMaxAmount))
+      })
       .catch((e) => setError(friendlyError(e, 'Erreur de chargement.')))
   }, [session])
 
@@ -167,6 +173,42 @@ export default function IntegrationsSettings() {
                 )}
               </CardContent>
             </Card>
+            {(data.stripe.connected || data.paypal.connected) && (
+              <Card>
+                <CardContent className="flex flex-col gap-3">
+                  <div className="flex items-center gap-3">
+                    <UserCheck className="size-6 text-primary" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">Encaissement par les techniciens</p>
+                      <p className="text-xs text-muted-foreground">
+                        Ils créent un lien de paiement ou un QR code depuis leur téléphone. L'argent arrive sur ton compte, ils ne voient
+                        jamais tes identifiants, et tu vois qui a encaissé quoi.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={data.techniciansCanCollect}
+                      disabled={busy !== null}
+                      onCheckedChange={(enabled) => run('technicians', (id) => setTechnicianCollection(id, { enabled }))}
+                    />
+                  </div>
+                  {data.techniciansCanCollect && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-sm font-medium">Montant maximum par encaissement (€)</p>
+                      <div className="flex gap-2">
+                        <Input inputMode="numeric" className="max-w-40" value={maxAmount} onChange={(e) => setMaxAmount(e.target.value.replace(/\D/g, ''))} />
+                        <Button
+                          variant="outline"
+                          disabled={busy !== null || Number(maxAmount) === data.techniciansMaxAmount || !maxAmount}
+                          onClick={() => run('technicians', (id) => setTechnicianCollection(id, { maxAmount: Number(maxAmount) }))}
+                        >
+                          {busy === 'technicians' ? <Loader2 className="size-4 animate-spin" /> : 'Enregistrer'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
           </>
         )}
       </div>

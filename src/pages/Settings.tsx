@@ -1,4 +1,4 @@
-import { Bell, Building2, CreditCard, Database, Globe, Info, LogOut, Mail, MessageCircle, Phone, Plug, ShieldCheck, Sparkles, User, Users } from 'lucide-react'
+import { QrCode, Bell, Building2, CreditCard, Database, Globe, Info, LogOut, Mail, MessageCircle, Phone, Plug, ShieldCheck, Sparkles, User, Users } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsGroupLabel, SettingsRow } from '@/components/SettingsRow'
@@ -10,10 +10,12 @@ import { useAuth } from '@/lib/auth'
 import { subscribeToPush } from '@/lib/notifications'
 import { WhatsAppIcon } from '@/components/WhatsAppIcon'
 import { friendlyError } from '@/lib/errors'
+import { useCanCollect } from '@/hooks/useCanCollect'
 
 export default function Settings() {
   const { session } = useAuth()
   const isAdmin = session?.role === 'admin'
+  const canCollect = useCanCollect()
   const [pushMsg, setPushMsg] = React.useState<string | null>(null)
   const [pushLoading, setPushLoading] = React.useState(false)
   const [logoutOpen, setLogoutOpen] = React.useState(false)
@@ -57,6 +59,7 @@ export default function Settings() {
             {pushMsg && <p className="pl-11 text-xs text-muted-foreground">{pushMsg}</p>}
           </div>
 
+          {canCollect && <SettingsRow to="/paiements" tone="amber" icon={QrCode} label="Encaisser un client" />}
           <SettingsRow to="/reglages/notifications" tone="red" icon={Bell} label="Notifications" />
           <SettingsRow to="/reglages/nous-contacter" tone="cyan" icon={MessageCircle} label="Nous contacter" />
           <SettingsRow to="/reglages/a-propos" tone="slate" icon={Info} label="À propos" />
