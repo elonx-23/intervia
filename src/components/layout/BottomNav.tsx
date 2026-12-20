@@ -1,13 +1,12 @@
-import { ChartColumnBig, ClipboardList, FilePen, FileText, House, Plus, ReceiptEuro, Sparkles, Wrench, X } from 'lucide-react'
+import { ChartColumnBig, FilePen, House, Plus, ReceiptEuro, Wrench, X } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
 
 import { AiDevisDialog } from '@/components/AiDevisDialog'
-import { useAuth } from '@/lib/auth'
+import { useCreateActions, type CreateAction } from '@/hooks/useCreateActions'
 import { useLiquidTouch } from '@/hooks/useLiquidTouch'
-import { createDevis, createFactureDirect } from '@/lib/documents'
-import { TONE_ICON, type Tone } from '@/lib/tones'
+import { TONE_ICON } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 
 const MORPH_DURATION_MS = 500
@@ -132,15 +131,6 @@ function NavGroup({ items, pathname }: { items: NavItem[]; pathname: string }) {
   )
 }
 
-interface CreateAction {
-  key: string
-  label: string
-  icon: ComponentType<{ className?: string }>
-  onClick: () => void
-  // Teinte de la rubrique (voir lib/tones.ts).
-  tone?: Tone
-}
-
 // Bulles d'action qui montent depuis le bouton "+" — même langage visuel que
 // SendFab (verre, flou plein écran) plutôt qu'un menu générique, pour que
 // "créer" se sente pareil partout dans l'app.
@@ -199,14 +189,10 @@ function CreateActions({ open, onClose, actions }: { open: boolean; onClose: () 
 }
 
 export function BottomNav() {
-  const { session } = useAuth()
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const safeAreaBottom = useSafeAreaBottom()
-  const isAdmin = session?.role === 'admin'
+  const { actions, aiOpen, setAiOpen, creating, isAdmin } = useCreateActions()
   const [createOpen, setCreateOpen] = React.useState(false)
-  const [aiOpen, setAiOpen] = React.useState(false)
-  const [creating, setCreating] = React.useState(false)
   const fab = useLiquidTouch<HTMLButtonElement>()
   const left: NavItem[] = isAdmin
     ? [
@@ -220,60 +206,6 @@ export function BottomNav() {
   const right: NavItem[] = [
     { to: '/devis', label: 'Devis', icon: FilePen },
     { to: '/factures', label: 'Factures', icon: ReceiptEuro },
-  ]
-
-  const newDevis = async () => {
-    if (!session || creating) return
-    setCreating(true)
-    try {
-      const created = await createDevis(session.sessionId, {
-        interventionId: null,
-        clientFirstName: '',
-        clientLastName: '',
-        phone: '',
-        address: '',
-        email: '',
-        items: [],
-        vatRate: 10,
-        notes: '',
-        validityDate: null,
-        photosBefore: [],
-      })
-      navigate(`/devis/${created.id}/modifier`)
-    } finally {
-      setCreating(false)
-    }
-  }
-
-  const newFacture = async () => {
-    if (!session || creating) return
-    setCreating(true)
-    try {
-      const created = await createFactureDirect(session.sessionId, {
-        interventionId: null,
-        clientFirstName: '',
-        clientLastName: '',
-        phone: '',
-        address: '',
-        email: '',
-        items: [],
-        vatRate: 10,
-        notes: '',
-        validityDate: null,
-        photosBefore: [],
-      })
-      navigate(`/factures/${created.id}/modifier`)
-    } finally {
-      setCreating(false)
-    }
-  }
-
-  const actions: CreateAction[] = [
-    // Admin : devis préparé par l'IA à partir du message d'un technicien.
-    ...(isAdmin ? [{ key: 'ia', label: 'Génération automatique', icon: Sparkles, onClick: () => setAiOpen(true), tone: 'violet' as const }] : []),
-    { key: 'devis', label: 'Nouveau devis', icon: FileText, onClick: newDevis, tone: 'violet' },
-    { key: 'facture', label: 'Nouvelle facture', icon: ReceiptEuro, onClick: newFacture, tone: 'green' },
-    { key: 'rapport', label: "Rapport d'intervention", icon: ClipboardList, onClick: () => navigate('/rapports/nouveau'), tone: 'blue' },
   ]
 
   return (

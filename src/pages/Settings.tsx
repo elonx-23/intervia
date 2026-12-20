@@ -34,8 +34,10 @@ export default function Settings() {
 
   return (
     <Page title="Réglages">
-      <div className="flex flex-col gap-5">
-        <TeamSwitcher />
+      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-6">
+        <div className="lg:col-span-2">
+          <TeamSwitcher />
+        </div>
 
         <div className="flex flex-col gap-2">
           <SettingsGroupLabel>Général</SettingsGroupLabel>
@@ -60,6 +62,8 @@ export default function Settings() {
           <SettingsRow to="/reglages/a-propos" tone="slate" icon={Info} label="À propos" />
         </div>
 
+        {/* PC : abonnement et administration forment la colonne de droite. */}
+        <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-2">
           <SettingsGroupLabel>Abonnement</SettingsGroupLabel>
           <SettingsRow to="/reglages/abonnement" tone="amber" icon={CreditCard} label="Abonnement" value="Gratuit" />
@@ -80,7 +84,9 @@ export default function Settings() {
           </div>
         )}
 
-        <Button variant="outline" className="text-destructive" onClick={() => setLogoutOpen(true)}>
+        </div>
+
+        <Button variant="outline" className="text-destructive lg:col-span-2 lg:w-fit" onClick={() => setLogoutOpen(true)}>
           <LogOut className="size-4" />
           Se déconnecter
         </Button>

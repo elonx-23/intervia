@@ -12,6 +12,7 @@ import { TONE_ICON, documentTone } from '@/lib/tones'
 import { Input } from '@/components/ui/input'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useAuth } from '@/lib/auth'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import {
   DEVIS_STATUS_LABELS,
@@ -59,6 +60,7 @@ const listCache = new Map<string, { docs: PseDocument[]; reports: Report[] }>()
 
 export function Documents({ kind }: { kind: DocumentKind }) {
   const { session } = useAuth()
+  const isDesktop = useIsDesktop()
   const cacheKey = `${session?.teamId ?? ''}:${kind}`
   const [docs, setDocs] = React.useState<PseDocument[] | null>(() => listCache.get(cacheKey)?.docs ?? null)
   const [reports, setReports] = React.useState<Report[]>(() => listCache.get(cacheKey)?.reports ?? [])
@@ -215,10 +217,10 @@ export function Documents({ kind }: { kind: DocumentKind }) {
 
   return (
     <Page
-      title=""
+      title={isDesktop ? (kind === 'devis' ? 'Devis' : 'Factures') : ''}
       toolbar={
         <>
-          <div className="flex-1">
+          <div className="flex-1 lg:max-w-md">
             <SegmentedControl
               value={filter}
               onChange={(v) => setFilter(v as DevisFilter | FactureFilter)}
@@ -257,7 +259,14 @@ export function Documents({ kind }: { kind: DocumentKind }) {
               }
             />
           </div>
-          <Button variant="outline" size="icon" className="shrink-0" onClick={() => setSearchOpen((o) => !o)} aria-label="Rechercher">
+          {/* PC : la recherche est toujours visible, à droite de la barre. */}
+          <div className="hidden flex-1 justify-end lg:flex">
+            <div className="relative w-80">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="h-10 pl-10" placeholder="Nom, téléphone, adresse, numéro…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+          </div>
+          <Button variant="outline" size="icon" className="shrink-0 lg:hidden" onClick={() => setSearchOpen((o) => !o)} aria-label="Rechercher">
             {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
           </Button>
         </>
@@ -265,7 +274,7 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     >
       <div className="flex flex-col gap-4">
         {searchOpen && (
-          <Input autoFocus placeholder="Nom, téléphone, adresse, numéro…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input className="lg:hidden" autoFocus placeholder="Nom, téléphone, adresse, numéro…" value={search} onChange={(e) => setSearch(e.target.value)} />
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
@@ -371,9 +380,9 @@ function DocumentRow({
     <SwipeToDelete id={d.id} onDelete={onDelete} className="rounded-none">
       <Link
         to={`/${d.kind === 'devis' ? 'devis' : 'factures'}/${d.id}/modifier`}
-        className={`liquid flex min-h-[4.25rem] items-center justify-between gap-3 border-b border-border/50 px-3 py-3 last:border-b-0 ${alt ? 'bg-secondary dark:bg-secondary/70' : 'bg-card'}`}
+        className={`liquid flex min-h-[4.25rem] items-center justify-between gap-3 border-b border-border/50 px-3 py-3 last:border-b-0 lg:px-5 lg:pr-16 ${alt ? 'bg-secondary dark:bg-secondary/70' : 'bg-card'}`}
       >
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3 lg:flex-1">
           <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${TONE_ICON[documentTone(d.kind, d.status)]}`}>
             {d.kind === 'devis' ? <FileText className="size-[18px]" /> : <ReceiptEuro className="size-[18px]" />}
           </span>
@@ -381,13 +390,17 @@ function DocumentRow({
             <p className="truncate text-[15px] font-semibold">{client || 'Client sans nom'}</p>
             <p className="truncate text-xs text-muted-foreground">
               {d.number}
-              {statusLine ? ` · ${statusLine.text}` : ''}
+              <span className="lg:hidden">{statusLine ? ` · ${statusLine.text}` : ''}</span>
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          <p className="text-[15px] font-bold">{ttc.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
-          <Badge variant={documentTone(d.kind, d.status)}>
+        {/* PC : le détail du statut (date de signature, échéance…) a sa propre colonne. */}
+        <p className={`hidden w-56 shrink-0 text-sm lg:block ${statusLine?.tone === 'success' ? 'text-success' : 'text-muted-foreground'}`}>
+          {statusLine?.text ?? ''}
+        </p>
+        <div className="flex shrink-0 flex-col items-end gap-1 lg:flex-row lg:items-center lg:gap-6">
+          <p className="text-[15px] font-bold lg:w-28 lg:text-right">{ttc.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
+          <Badge variant={documentTone(d.kind, d.status)} className="lg:w-24 lg:justify-center">
             {d.kind === 'devis'
               ? DEVIS_STATUS_LABELS[d.status as keyof typeof DEVIS_STATUS_LABELS]
               : FACTURE_STATUS_LABELS[d.status as keyof typeof FACTURE_STATUS_LABELS]}

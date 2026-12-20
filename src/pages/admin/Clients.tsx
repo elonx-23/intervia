@@ -62,7 +62,7 @@ export default function Clients() {
         {clients === null && !error && <Loader className="py-8" />}
         {filtered !== null && filtered.length === 0 && <EmptyState label="Aucun client" />}
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:gap-3">
           {filtered?.map((c) => (
             <Link key={c.key} to={`/clients/${encodeURIComponent(c.key)}`}>
               <Card className="liquid py-3">

@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react'
 import * as React from 'react'
 
+import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { cn } from '@/lib/utils'
 
 // Largeur du bouton « Supprimer » révélé.
@@ -45,6 +46,7 @@ export function SwipeToDelete({
   className?: string
 }) {
   const group = React.useContext(SwipeGroupContext)
+  const isDesktop = useIsDesktop()
   const [dragX, setDragX] = React.useState(0)
   const [animate, setAnimate] = React.useState(false)
   const drag = React.useRef<{
@@ -68,6 +70,24 @@ export function SwipeToDelete({
   }, [group?.openId])
 
   if (disabled) return <>{children}</>
+
+  // PC : pas de glissement au doigt — un bouton corbeille apparaît au survol
+  // de la ligne, à droite (par-dessus la flèche de la carte).
+  if (isDesktop) {
+    return (
+      <div className={cn('group/swipe relative', className)}>
+        {children}
+        <button
+          type="button"
+          aria-label="Supprimer"
+          onClick={onDelete}
+          className="absolute top-1/2 right-3 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-destructive opacity-0 shadow-sm transition-opacity group-hover/swipe:opacity-100 hover:bg-destructive hover:text-destructive-foreground focus-visible:opacity-100"
+        >
+          <Trash2 className="size-4" />
+        </button>
+      </div>
+    )
+  }
 
   const open = dragX <= -REVEAL + 1
 

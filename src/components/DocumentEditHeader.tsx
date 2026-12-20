@@ -66,13 +66,15 @@ export function DocumentEditHeader({
     <div
       className={cn(
         'fixed inset-x-0 top-0 left-1/2 z-40 flex w-full max-w-2xl -translate-x-1/2 flex-col border-b transition-all duration-300',
+        // PC : la barre occupe toute la largeur à droite de la barre latérale.
+        'lg:left-64 lg:w-auto lg:max-w-none lg:translate-x-0',
         scrolled
           ? 'glass border-b-[var(--glass-border)]'
           : 'border-b-transparent bg-background/15 backdrop-blur-lg backdrop-saturate-150',
       )}
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
-      <div className="flex h-14 shrink-0 items-center gap-2 px-4">
+      <div className="mx-auto flex h-14 w-full shrink-0 items-center gap-2 px-4 lg:max-w-4xl lg:px-8">
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight">{title}</h1>
         <div className="flex shrink-0 items-center gap-1">
           {sendButton}
@@ -89,7 +91,7 @@ export function DocumentEditHeader({
           </Button>
         </div>
       </div>
-      <div className="flex h-14 shrink-0 items-center px-4 pb-2">
+      <div className="mx-auto flex h-14 w-full shrink-0 items-center px-4 pb-2 lg:max-w-4xl lg:px-8">
         <SegmentedControl value={tab} onChange={onTabChange} options={TABS} className="w-full" />
       </div>
     </div>

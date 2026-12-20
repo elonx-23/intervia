@@ -49,6 +49,8 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           'glass-strong fixed inset-x-0 bottom-0 left-1/2 z-50 grid max-h-[85dvh] w-full max-w-md -translate-x-1/2 gap-4 overflow-y-auto rounded-t-[2rem] rounded-b-none border-b-0 p-6 pt-3 duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+          // PC : une fenêtre centrée à l'écran plutôt qu'une feuille collée en bas.
+          'lg:inset-x-auto lg:top-1/2 lg:bottom-auto lg:max-w-lg lg:-translate-y-1/2 lg:rounded-3xl lg:border-b lg:p-6 lg:data-[state=closed]:slide-out-to-bottom-0 lg:data-[state=open]:slide-in-from-bottom-0 lg:data-[state=closed]:zoom-out-95 lg:data-[state=open]:zoom-in-95',
           className,
         )}
         style={{
@@ -58,7 +60,7 @@ function DialogContent({
         }}
         {...props}
       >
-        <div className="mx-auto -mt-1 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-foreground/15" aria-hidden="true" />
+        <div className="mx-auto -mt-1 mb-1 h-1.5 w-10 shrink-0 rounded-full bg-foreground/15 lg:hidden" aria-hidden="true" />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close className="absolute top-4 right-4 rounded-full p-1.5 text-muted-foreground opacity-80 outline-none transition-all hover:bg-black/5 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none dark:hover:bg-white/10">

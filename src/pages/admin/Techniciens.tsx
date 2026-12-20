@@ -143,7 +143,7 @@ export default function Techniciens() {
           </p>
         )}
 
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 xl:grid-cols-3">
           {list?.map((t) => (
             <Card key={t.id}>
               <CardContent className="flex flex-col gap-2">

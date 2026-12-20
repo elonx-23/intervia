@@ -64,6 +64,7 @@ export default function TelephonyHub() {
     <Page title="Téléphonie">
       <div className="flex flex-col gap-4">
         <SegmentedControl<Tab>
+          className="lg:max-w-xl"
           value={tab}
           onChange={go}
           options={[

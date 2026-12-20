@@ -583,6 +583,8 @@ export function NumbersPanel({
       {error && <p className="text-sm text-destructive">{error}</p>}
       {message && <p className="text-sm text-success">{message}</p>}
 
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+      <div className="flex flex-col gap-4">
       {(overview.numbers.length > 0 || overview.account === 'ready') && (
         <OwnedNumbers
           numbers={overview.numbers}
@@ -626,9 +628,12 @@ export function NumbersPanel({
         </Card>
       )}
 
+      </div>
+
       {overview.account === 'ready' && (
         <BuyNumber missing={overview.missing} missingLegal={overview.missingLegal} onMissing={onOpenSettings} onChoose={setChoice} />
       )}
+      </div>
 
       <ConfirmPurchase
         choice={choice}

@@ -177,15 +177,16 @@ export default function Dashboard() {
   return (
     <Page title="Tableau de bord">
       <div className="flex flex-col gap-4">
-        <Link to="/interventions/nouvelle">
-          <Button size="lg" className="h-14 w-full gap-2.5 text-base shadow-lg shadow-primary/25">
-            <Plus className="size-6" />
-            Nouvelle intervention
-          </Button>
-        </Link>
-
-        {/* Raccourcis : chaque rubrique avec sa couleur (voir lib/tones.ts). */}
-        <div className="grid grid-cols-2 gap-3">
+        {/* Raccourcis : chaque rubrique avec sa couleur (voir lib/tones.ts).
+            Téléphone : le bouton « Nouvelle intervention » occupe toute la
+            largeur au-dessus des deux cartes ; PC : les trois sur une ligne. */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <Link to="/interventions/nouvelle" className="col-span-2 lg:col-span-1">
+            <Button size="lg" className="h-14 w-full gap-2.5 text-base shadow-lg shadow-primary/25 lg:h-full lg:rounded-2xl lg:min-h-[7.5rem] lg:flex-col lg:gap-2">
+              <Plus className="size-6" />
+              Nouvelle intervention
+            </Button>
+          </Link>
           <Link to="/telephonie" className="liquid">
             <Card className="h-full py-4">
               <CardContent className="flex flex-col gap-3 px-4">
@@ -216,7 +217,7 @@ export default function Dashboard() {
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        <div className="relative flex rounded-full bg-secondary/70 p-1">
+        <div className="relative flex rounded-full bg-secondary/70 p-1 lg:max-w-md">
           <div
             className={`glass absolute inset-y-1 rounded-full bg-background shadow-sm transition-[left,width] duration-500 [transition-timing-function:cubic-bezier(0.34,1.2,0.4,1)] ${periodMorphing ? 'liquid-blob-morph' : ''}`}
             style={{
@@ -242,7 +243,7 @@ export default function Dashboard() {
 
         {stats && (
           <>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
               <StatCard
                 icon={Euro}
                 tone={TONE_ICON.amber}
@@ -293,7 +294,8 @@ export default function Dashboard() {
               </Card>
             )}
 
-            <Card>
+            <div className="grid gap-4 lg:grid-cols-2 lg:gap-3">
+            <Card className="lg:col-span-2">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <span className="flex size-6 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -350,6 +352,7 @@ export default function Dashboard() {
                 ))}
               </CardContent>
             </Card>
+            </div>
           </>
         )}
 

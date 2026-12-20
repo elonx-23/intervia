@@ -261,7 +261,7 @@ export default function Statistiques() {
             )
           })}
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 lg:max-w-md">
           <div className="flex min-w-0 flex-col gap-1">
             <Label className="text-xs">Du</Label>
             <Input type="date" className="w-full min-w-0" value={from} onChange={(e) => setFrom(e.target.value)} />
@@ -276,7 +276,7 @@ export default function Statistiques() {
 
         {isAdmin && adminStats && (
           <>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <StatCard label="Interventions" value={String(adminStats.total_interventions)} />
               <StatCard label="CA facturé" value={`${adminStats.ca.toFixed(2)} €`} />
               <StatCard label="En cours" value={String(adminStats.en_cours)} />
@@ -316,7 +316,7 @@ export default function Statistiques() {
                   </CardContent>
                 </Card>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                   <ComparisonCard label="Encaissé" current={techStats.encaisse} previous={techStats.encaisse_prev} format={(n) => eur(n)} />
                   <ComparisonCard
                     label="Interventions terminées"

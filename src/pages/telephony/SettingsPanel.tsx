@@ -92,7 +92,8 @@ export function SettingsPanel({ onSaved }: { onSaved: () => void }) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+      <div className="flex flex-col gap-4">
       <Card>
         <CardContent className="flex flex-col gap-3">
           <p className="text-sm font-semibold">Où sonnent les appels</p>
@@ -137,6 +138,8 @@ export function SettingsPanel({ onSaved }: { onSaved: () => void }) {
           </div>
         </CardContent>
       </Card>
+
+      </div>
 
       <Card>
         <CardContent className="flex flex-col gap-3">
@@ -216,12 +219,14 @@ export function SettingsPanel({ onSaved }: { onSaved: () => void }) {
         </CardContent>
       </Card>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {saved && <p className="text-sm text-success">Enregistré.</p>}
+      <div className="flex flex-col gap-4 lg:col-span-2 lg:items-start">
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {saved && <p className="text-sm text-success">Enregistré.</p>}
 
-      <Button onClick={save} disabled={busy}>
-        {busy ? 'Enregistrement…' : 'Enregistrer'}
-      </Button>
+        <Button onClick={save} disabled={busy} className="w-full lg:w-auto lg:min-w-48">
+          {busy ? 'Enregistrement…' : 'Enregistrer'}
+        </Button>
+      </div>
     </div>
   )
 }

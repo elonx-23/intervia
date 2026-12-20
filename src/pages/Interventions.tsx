@@ -119,7 +119,7 @@ export default function Interventions() {
     <Page title="Fiches d'intervention">
       <div className="flex flex-col gap-4">
         {isAdmin && (
-          <Button asChild size="lg">
+          <Button asChild size="lg" className="lg:w-fit lg:self-start">
             <Link to="/interventions/nouvelle">+ Nouvelle intervention</Link>
           </Button>
         )}
@@ -182,7 +182,7 @@ export default function Interventions() {
         )}
 
         <SwipeToDeleteGroup>
-          <div className="flex flex-col gap-2.5">
+          <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-2 lg:gap-3 xl:grid-cols-3">
             {filtered.map((i) => {
               return (
                 <SwipeToDelete key={i.id} id={i.id} onDelete={() => removeIntervention(i)} disabled={!isAdmin}>

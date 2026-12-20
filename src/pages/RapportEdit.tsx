@@ -403,7 +403,7 @@ export default function RapportEdit() {
           </>
         }
       />
-      <main className="flex-1 px-4 pb-8" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7.75rem)' }}>
+      <main className="mx-auto w-full flex-1 px-4 pb-8 lg:max-w-4xl lg:px-8 lg:pb-12" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7.75rem)' }}>
         <div className="flex flex-col gap-4 pb-16">
           {tab === 'modifier' && (
             <>

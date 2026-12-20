@@ -158,9 +158,9 @@ export function CallsPanel({ hasOpenaiKey, refreshKey }: { hasOpenaiKey: boolean
   useLiveEvents(['call_update'], load)
 
   return (
-    <div className="flex flex-col gap-3">
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {!calls && !error && <Loader className="py-8" />}
+    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:items-start">
+      {error && <p className="text-sm text-destructive lg:col-span-2">{error}</p>}
+      {!calls && !error && <Loader className="py-8 lg:col-span-2" />}
       {calls && calls.length === 0 && <EmptyState label="Aucun appel pour l'instant" />}
       {calls?.map((c) => <CallCard key={c.id} call={c} hasOpenaiKey={hasOpenaiKey} onChanged={load} />)}
     </div>
