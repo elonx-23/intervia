@@ -197,6 +197,196 @@ statsRouter.get('/admin/timeseries', requireAdmin, (req, res) => {
   res.json(days)
 })
 
+// ===== Vue d'ensemble du tableau de bord PC =====
+// Tout ce qu'il faut pour le tableau de bord en UN appel : les chiffres de la
+// période ET de la période précédente (pour les écarts), une série par jour de
+// chaque indicateur (courbes), les factures à encaisser, l'état des fiches en
+// cours, les appels. Mêmes règles de calcul que /admin ci-dessus.
+
+// Jours « AAAA-MM-JJ » de from à to inclus (arithmétique UTC : aucun décalage
+// possible selon le fuseau du serveur).
+function daysBetween(from, to) {
+  const days = []
+  const [fy, fm, fd] = from.split('-').map(Number)
+  const [ty, tm, td] = to.split('-').map(Number)
+  const end = Date.UTC(ty, tm - 1, td)
+  for (let t = Date.UTC(fy, fm - 1, fd); t <= end; t += 86400000) days.push(new Date(t).toISOString().slice(0, 10))
+  return days
+}
+
+// Nombre de jours entre deux dates « AAAA-MM-JJ ».
+function dayDiff(later, earlier) {
+  const ms = (day) => {
+    const [y, m, d] = day.split('-').map(Number)
+    return Date.UTC(y, m - 1, d)
+  }
+  return Math.round((ms(later) - ms(earlier)) / 86400000)
+}
+
+function periodFigures(teamId, from, to) {
+  const [start, end] = bounds(from, to)
+  const days = daysBetween(from, to)
+  const zero = () => new Map(days.map((d) => [d, 0]))
+  const add = (map, day, n = 1) => {
+    if (map.has(day)) map.set(day, map.get(day) + n)
+  }
+
+  const caByDay = zero()
+  const encaisseByDay = zero()
+  const interventionsByDay = zero()
+  const termineesByDay = zero()
+  const devisByDay = zero()
+  const signesByDay = zero()
+
+  const factures = db
+    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND team_id = ? AND deleted_at IS NULL AND issue_date BETWEEN ? AND ?")
+    .all(teamId, from, to)
+  let ca = 0
+  for (const d of factures) {
+    const ttc = totalTTC(d)
+    ca += ttc
+    add(caByDay, d.issue_date.slice(0, 10), ttc)
+  }
+
+  const payees = db
+    .prepare(
+      "SELECT * FROM documents WHERE kind = 'facture' AND status = 'payee' AND team_id = ? AND deleted_at IS NULL AND paid_at >= ? AND paid_at < ?",
+    )
+    .all(teamId, start, end)
+  let encaisse = 0
+  for (const d of payees) {
+    const ttc = totalTTC(d)
+    encaisse += ttc
+    add(encaisseByDay, parisDay(d.paid_at), ttc)
+  }
+
+  const created = db.prepare('SELECT created_at FROM interventions WHERE team_id = ? AND created_at >= ? AND created_at < ?').all(teamId, start, end)
+  for (const r of created) add(interventionsByDay, parisDay(r.created_at))
+
+  const done = db
+    .prepare(`SELECT ${DONE_AT} AS t FROM interventions WHERE status IN ${DONE} AND team_id = ? AND ${DONE_AT} >= ? AND ${DONE_AT} < ?`)
+    .all(teamId, start, end)
+  for (const r of done) add(termineesByDay, parisDay(r.t))
+
+  const devis = db
+    .prepare(
+      "SELECT issue_date, status FROM documents WHERE kind = 'devis' AND team_id = ? AND deleted_at IS NULL AND status != 'brouillon' AND issue_date BETWEEN ? AND ?",
+    )
+    .all(teamId, from, to)
+  let signes = 0
+  for (const d of devis) {
+    const day = d.issue_date.slice(0, 10)
+    add(devisByDay, day)
+    if (d.status === 'signe') {
+      signes += 1
+      add(signesByDay, day)
+    }
+  }
+
+  return {
+    figures: {
+      ca: cents(ca),
+      encaisse: cents(encaisse),
+      interventions: created.length,
+      terminees: done.length,
+      nb_factures: factures.length,
+      panier_moyen: cents(factures.length ? ca / factures.length : 0),
+      devis_total: devis.length,
+      devis_signes: signes,
+      taux_conversion: devis.length > 0 ? (signes / devis.length) * 100 : null,
+    },
+    series: days.map((date) => ({
+      date,
+      ca: cents(caByDay.get(date)),
+      encaisse: cents(encaisseByDay.get(date)),
+      interventions: interventionsByDay.get(date),
+      terminees: termineesByDay.get(date),
+      devis: devisByDay.get(date),
+      signes: signesByDay.get(date),
+    })),
+  }
+}
+
+statsRouter.get('/admin/overview', requireAdmin, (req, res) => {
+  const range = requireRange(req, res)
+  if (!range) return
+  const { from, to } = range
+  const teamId = req.caller.team_id
+  const prevRange = previousRange(from, to)
+  const [start, end] = bounds(from, to)
+
+  const current = periodFigures(teamId, from, to)
+  const previous = periodFigures(teamId, prevRange.from, prevRange.to)
+
+  // À encaisser (état actuel) : les plus anciennes échéances en premier.
+  const today = parisDay(new Date().toISOString())
+  const unpaid = db
+    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND status = 'emise' AND team_id = ? AND deleted_at IS NULL")
+    .all(teamId)
+  const unpaidList = unpaid
+    .map((d) => {
+      const due = d.due_date ? d.due_date.slice(0, 10) : null
+      return {
+        id: d.id,
+        number: d.number,
+        client: [d.client_first_name, d.client_last_name].filter(Boolean).join(' ') || 'Client sans nom',
+        amount: cents(totalTTC(d)),
+        issue_date: d.issue_date,
+        due_date: due,
+        days_late: due && due < today ? dayDiff(today, due) : 0,
+      }
+    })
+    .sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'))
+
+  // Fiches « vivantes » en ce moment, par étape.
+  const pipelineRows = db
+    .prepare("SELECT status, COUNT(*) AS c FROM interventions WHERE team_id = ? AND status IN ('en_attente','assignee','acceptee','en_cours') GROUP BY status")
+    .all(teamId)
+  const byStatus = Object.fromEntries(pipelineRows.map((r) => [r.status, r.c]))
+
+  const techniciens = db.prepare('SELECT id, first_name, last_name FROM technicians WHERE active = 1 AND team_id = ?').all(teamId)
+  const byTechnicien = techniciens
+    .map((t) => ({ technicien_id: t.id, name: `${t.first_name} ${t.last_name}`.trim(), ...technicienCounts(t.id, teamId, from, to) }))
+    .sort((a, b) => b.ca - a.ca)
+
+  const bySecteur = db
+    .prepare(
+      `SELECT intervention_type AS type,
+              SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total,
+              COALESCE(SUM(CASE WHEN status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ? THEN amount ELSE 0 END), 0) AS ca
+       FROM interventions
+       WHERE team_id = ? AND intervention_type != ''
+       GROUP BY intervention_type
+       HAVING total > 0 OR ca > 0
+       ORDER BY ca DESC`,
+    )
+    .all(start, end, start, end, teamId)
+
+  const callRow = db
+    .prepare(
+      "SELECT COUNT(*) AS total, SUM(CASE WHEN intervention_id IS NOT NULL THEN 1 ELSE 0 END) AS with_intervention, MAX(started_at) AS last_at FROM calls WHERE team_id = ? AND direction = 'inbound' AND started_at >= ? AND started_at < ?",
+    )
+    .get(teamId, start, end)
+
+  res.json({
+    range: { from, to },
+    previous_range: prevRange,
+    generated_at: new Date().toISOString(),
+    current: current.figures,
+    previous: previous.figures,
+    series: current.series,
+    series_prev: previous.series,
+    en_cours: db.prepare("SELECT COUNT(*) AS c FROM interventions WHERE status = 'en_cours' AND team_id = ?").get(teamId).c,
+    factures_impayees: unpaid.length,
+    ca_impaye: cents(sumTTC(unpaid)),
+    unpaid_list: unpaidList.slice(0, 6),
+    by_status: byStatus,
+    by_technicien: byTechnicien,
+    by_secteur: bySecteur,
+    calls: { total: callRow.total ?? 0, with_intervention: callRow.with_intervention ?? 0, last_at: callRow.last_at ?? null },
+  })
+})
+
 // Compte interventions/CA/terminées pour un technicien sur une fenêtre
 // donnée — factorisé pour être rejoué à l'identique sur la période actuelle
 // ET sur la période précédente (comparaison "vs période précédente").

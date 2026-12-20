@@ -6,6 +6,7 @@ import { RequireAuth } from '@/components/layout/RequireAuth'
 import { LiquidGlassDefs } from '@/components/LiquidGlassDefs'
 import { Loader } from '@/components/Loader'
 import { Splash } from '@/components/Splash'
+import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { AuthProvider, useAuth } from '@/lib/auth'
 
 // Un import statique par page mettait TOUT (Dashboard, Statistiques,
@@ -58,6 +59,7 @@ const Clients = React.lazy(() => import('@/pages/admin/Clients'))
 const ClientDetail = React.lazy(() => import('@/pages/admin/ClientDetail'))
 const TelephonyHub = React.lazy(() => import('@/pages/telephony/TelephonyHub'))
 const Techniciens = React.lazy(() => import('@/pages/admin/Techniciens'))
+const DesktopDashboard = React.lazy(() => import('@/pages/admin/DesktopDashboard'))
 const SignDevis = React.lazy(() => import('@/pages/public/SignDevis'))
 const ViewFacture = React.lazy(() => import('@/pages/public/ViewFacture'))
 
@@ -70,7 +72,10 @@ function RouteFallback() {
 
 function HomeRoute() {
   const { session } = useAuth()
-  return session?.role === 'admin' ? <Dashboard /> : <Interventions />
+  const isDesktop = useIsDesktop()
+  if (session?.role !== 'admin') return <Interventions />
+  // Ordinateur : tableau de bord complet (courbes en direct, comparaisons).
+  return isDesktop ? <DesktopDashboard /> : <Dashboard />
 }
 
 function AppRoutes() {

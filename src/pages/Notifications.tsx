@@ -54,7 +54,7 @@ const KINDS: Record<string, { icon: LucideIcon; tone: Tone; label: string }> = {
   nouvelle_connexion: { icon: ShieldAlert, tone: 'orange', label: 'Sécurité' },
   appels_en_panne: { icon: PhoneOff, tone: 'red', label: 'Appels' },
 }
-const kindOf = (type: string) => KINDS[type] ?? { icon: Bell, tone: 'slate' as Tone, label: 'Information' }
+export const kindOf = (type: string) => KINDS[type] ?? { icon: Bell, tone: 'slate' as Tone, label: 'Information' }
 
 // Les titres des notifications push commencent par un emoji (utile sur
 // l'écran verrouillé) : ici l'icône le remplace.

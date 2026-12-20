@@ -536,3 +536,72 @@
    la page est transparent par design pour laisser voir .app-backdrop, et les
    instantanés avant/après de la View Transitions API ne composent pas bien
    avec un fond transparent). Navigation instantanée, plus simple et fiable. */
+
+/* ===== Tableau de bord : couleurs des graphiques =====
+   Palette catégorielle validée (écart de teinte vérifié, y compris pour les
+   daltoniens) : les mêmes cinq teintes en clair et en sombre, dans cet ordre.
+   La couleur suit le métier / la série, jamais son classement. */
+:root {
+  --viz-1: #2a78d6;
+  --viz-2: #eb6834;
+  --viz-3: #1baf7a;
+  --viz-4: #eda100;
+  --viz-5: #e87ba4;
+  --viz-other: #898781;
+}
+.dark {
+  --viz-1: #3987e5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #c98500;
+  --viz-5: #d55181;
+  --viz-other: #898781;
+}
+
+/* Point qui pulse (« en direct ») */
+@keyframes viz-ping {
+  75%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+.viz-ping {
+  animation: viz-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  opacity: 0.55;
+}
+/* Anneau qui s'élargit autour du dernier point de la courbe */
+@keyframes viz-pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+.viz-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: viz-pulse-ring 2s ease-out infinite;
+}
+/* Ligne qui vient d'arriver : s'éclaire puis s'éteint */
+@keyframes viz-flash {
+  from {
+    background-color: color-mix(in oklch, var(--primary) 16%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.viz-flash {
+  animation: viz-flash 3.5s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .viz-ping,
+  .viz-pulse,
+  .viz-flash {
+    animation: none;
+  }
+}
