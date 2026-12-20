@@ -4,14 +4,18 @@ import { euro } from '../../shared/documentPdf.mjs'
 import { companyForTeam } from '../company.mjs'
 import { db } from '../db.mjs'
 import { markLinkPaid, paypalKeys } from '../paymentLinks.mjs'
-import { createPaypalOrder, settlePaypalOrder } from '../paypal.mjs'
+import { createPaypalOrder, createSdkOrder, settlePaypalOrder } from '../paypal.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 
 // Lien de paiement PayPal ouvert par le client de l'entreprise : /payer/:id.
-// - Ouverture : crée la commande PayPal et renvoie aussitôt vers PayPal
-//   (compte PayPal ou carte bancaire).
-// - Retour de PayPal (/payer/:id/retour) : encaisse, passe le lien « payé »,
-//   prévient l'admin, puis affiche « Paiement reçu ».
+// - Ouverture : page de paiement avec les boutons du SDK PayPal — Apple Pay
+//   (si l'appareil et le domaine le permettent), carte bancaire, compte PayPal.
+//   Chaque bouton crée sa commande (POST /commande) puis la fait encaisser
+//   (POST /encaisser). Sans JavaScript ou si le SDK ne charge pas, un bouton
+//   renvoie vers la page PayPal classique (?go=1&direct=1).
+// - Page PayPal classique : crée la commande, renvoie vers PayPal, qui revient
+//   sur /payer/:id/retour : encaisse, passe le lien « payé », prévient l'admin,
+//   puis affiche « Paiement reçu ».
 // Comme les devis et factures envoyés aux clients, la page ne montre rien du
 // logiciel : seulement l'entreprise, le montant et le motif.
 export const payPublicRouter = Router()
@@ -70,7 +74,233 @@ const initials = (name) =>
     .map((w) => w[0].toUpperCase())
     .join('') || '€'
 
-function render(res, { status = 200, company, link, tone, icon, title, text, button, showAmount = true, preview = false }) {
+const safeJson = (v) => JSON.stringify(v).replace(/</g, '\\u003c')
+
+// Code exécuté dans le navigateur du client : il est écrit ici comme une vraie
+// fonction (vérifiée au chargement du serveur) puis recopié tel quel dans la page.
+function checkoutClient(CFG) {
+  var $ = function (id) {
+    return document.getElementById(id)
+  }
+  var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  var done = false
+
+  function showMsg(text) {
+    var m = $('pay-msg')
+    m.textContent = text
+    m.hidden = false
+  }
+  // Plus de bouton du SDK : le lien vers la page PayPal classique prend le relais.
+  function fallback() {
+    if (done) return
+    done = true
+    $('pay-loading').hidden = true
+    $('pay-fallback').hidden = false
+  }
+  function ready() {
+    done = true
+    $('pay-loading').hidden = true
+  }
+  function post(path, body) {
+    return fetch('/payer/' + CFG.id + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    }).then(function (r) {
+      return r
+        .json()
+        .catch(function () {
+          return {}
+        })
+        .then(function (j) {
+          if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status)
+          return j
+        })
+    })
+  }
+  // Encaisse la commande validée par le client. Si la réponse se perd en route,
+  // le paiement a pu passer : on recharge la page, qui revérifie la commande.
+  function settle(orderId) {
+    return post('/encaisser', { orderId: orderId })
+      .then(function (j) {
+        if (j.state === 'paid' || j.state === 'pending') return location.replace('/payer/' + CFG.id)
+        showMsg(
+          j.state === 'declined'
+            ? 'Paiement refusé : rien n’a été débité. Essayez une autre carte ou un autre moyen de paiement.'
+            : 'Le paiement n’a pas abouti. Réessayez dans un instant.',
+        )
+      })
+      .catch(function () {
+        showMsg('Vérification du paiement en cours…')
+        setTimeout(function () {
+          location.reload()
+        }, 3000)
+      })
+  }
+  function loadScript(src) {
+    return new Promise(function (ok, ko) {
+      var s = document.createElement('script')
+      s.src = src
+      s.async = true
+      s.onload = ok
+      s.onerror = ko
+      document.head.appendChild(s)
+    })
+  }
+
+  // Compte PayPal et carte bancaire : boutons du SDK, un par moyen.
+  function renderPaypalButtons() {
+    var n = 0
+    var styles = {
+      PAYPAL: { color: 'gold', shape: 'rect', height: 50, label: 'pay' },
+      CARD: { color: dark ? 'white' : 'black', shape: 'rect', height: 50 },
+    }
+    ;['PAYPAL', 'CARD'].forEach(function (k) {
+      try {
+        var b = window.paypal.Buttons({
+          fundingSource: window.paypal.FUNDING[k],
+          style: styles[k],
+          createOrder: function () {
+            return post('/commande', {}).then(function (j) {
+              return j.id
+            })
+          },
+          onApprove: function (d) {
+            return settle(d.orderID)
+          },
+          onError: function () {
+            showMsg('Le paiement n’a pas pu démarrer. Réessayez, ou payez depuis la page PayPal ci-dessous.')
+            $('pay-fallback').hidden = false
+          },
+        })
+        if (b.isEligible()) {
+          b.render('#pm-' + k.toLowerCase())
+          n++
+        }
+      } catch (e) {
+        /* ce bouton-là n'est pas disponible : les autres restent */
+      }
+    })
+    return n
+  }
+
+  // Apple Pay : seulement sur un appareil Apple, dans un domaine déclaré chez PayPal
+  // et si le compte PayPal l'accepte. Renvoie 1 si le bouton est affiché, sinon 0.
+  function renderApplePay() {
+    return new Promise(function (resolve) {
+      var t = setTimeout(function () {
+        resolve(0)
+      }, 4000)
+      var skip = function () {
+        clearTimeout(t)
+        resolve(0)
+      }
+      try {
+        if (!window.ApplePaySession || !window.paypal.Applepay || !window.ApplePaySession.canMakePayments()) return skip()
+        var applepay = window.paypal.Applepay()
+        applepay
+          .config()
+          .then(function (cfg) {
+            clearTimeout(t)
+            if (!cfg.isEligible) return resolve(0)
+            var slot = $('pm-apple')
+            slot.innerHTML = '<apple-pay-button buttonstyle="' + (dark ? 'white' : 'black') + '" type="pay" locale="fr-FR"></apple-pay-button>'
+            slot.hidden = false
+            slot.firstChild.addEventListener('click', function () {
+              startApplePay(applepay, cfg)
+            })
+            resolve(1)
+          })
+          .catch(skip)
+      } catch (e) {
+        skip()
+      }
+    })
+  }
+
+  function startApplePay(applepay, cfg) {
+    $('pay-msg').hidden = true
+    var completed = false
+    var session = new window.ApplePaySession(4, {
+      countryCode: cfg.countryCode,
+      merchantCapabilities: cfg.merchantCapabilities,
+      supportedNetworks: cfg.supportedNetworks,
+      currencyCode: 'EUR',
+      requiredBillingContactFields: ['postalAddress'],
+      total: { label: CFG.label, type: 'final', amount: CFG.amount },
+    })
+    session.onvalidatemerchant = function (e) {
+      applepay
+        .validateMerchant({ validationUrl: e.validationURL, displayName: CFG.label })
+        .then(function (r) {
+          session.completeMerchantValidation(r.merchantSession)
+        })
+        .catch(function () {
+          session.abort()
+          showMsg('Apple Pay n’est pas disponible pour le moment. Payez par carte bancaire ou avec PayPal.')
+        })
+    }
+    session.onpaymentauthorized = function (event) {
+      var orderId
+      post('/commande', { applePay: true })
+        .then(function (j) {
+          orderId = j.id
+          return applepay.confirmOrder({ orderId: orderId, token: event.payment.token, billingContact: event.payment.billingContact })
+        })
+        .then(function () {
+          session.completePayment(window.ApplePaySession.STATUS_SUCCESS)
+          completed = true
+          return settle(orderId)
+        })
+        .catch(function () {
+          if (!completed) session.completePayment(window.ApplePaySession.STATUS_FAILURE)
+          showMsg('Apple Pay n’a pas pu valider le paiement : rien n’a été débité. Payez par carte bancaire ou avec PayPal.')
+        })
+    }
+    session.begin()
+  }
+
+  setTimeout(fallback, 12000)
+  Promise.all([
+    loadScript(CFG.sdk),
+    loadScript(CFG.appleSdk).catch(function () {
+      /* sans le script d'Apple, juste pas d'Apple Pay */
+    }),
+  ])
+    .then(function () {
+      var n = renderPaypalButtons()
+      return renderApplePay().then(function (apple) {
+        if (n + apple === 0) fallback()
+        else ready()
+      })
+    })
+    .catch(fallback)
+}
+
+// Moyens de paiement de la page : les boutons sont posés par checkoutClient.
+function checkoutBlock(link, { clientId, label }) {
+  const cfg = {
+    id: link.id,
+    label: label || 'Paiement',
+    amount: (Math.round(link.amount * 100) / 100).toFixed(2),
+    sdk: `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(clientId)}&currency=EUR&locale=fr_FR&components=buttons,applepay`,
+    appleSdk: 'https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js',
+  }
+  const direct = `/payer/${link.id}?go=1&direct=1`
+  const btn = `<a class="btn" href="${direct}" rel="nofollow">${svg(ICON.lock, 18)}Payer ${amountText(link.amount)}</a>`
+  return `<div class="pay" id="pay">
+    <p class="loading" id="pay-loading">Chargement des moyens de paiement…</p>
+    <div id="pm-apple" hidden></div>
+    <div id="pm-paypal"></div>
+    <div id="pm-card"></div>
+    <p class="err" id="pay-msg" role="alert" hidden></p>
+    <a class="btn" id="pay-fallback" href="${direct}" rel="nofollow" hidden>${svg(ICON.lock, 18)}Payer ${amountText(link.amount)}</a>
+  </div>
+  <noscript><style>#pay{display:none}</style>${btn}</noscript>
+  <script>(${checkoutClient.toString()})(${safeJson(cfg)})</script>`
+}
+
+function render(res, { status = 200, company, link, tone, icon, title, text, button, checkout = null, showAmount = true, preview = false }) {
   const name = String(company?.name ?? '').trim()
   const logo = company?.logoUrl && /^(\/|https:\/\/)/.test(company.logoUrl) ? company.logoUrl : null
   const amount = link ? amountText(link.amount) : ''
@@ -114,6 +344,12 @@ ${link ? `<meta property="og:title" content="${esc(`Paiement de ${amount}${name 
   .contact { margin: 18px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
   .contact a { color: var(--ink); font-weight: 600; text-decoration: none; }
   footer { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+  [hidden] { display: none !important; }
+  .pay { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; }
+  .pay .btn { margin-top: 0; }
+  .loading { margin: 0; text-align: center; color: var(--muted); font-size: 14px; }
+  .err { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--red-soft); color: var(--red); font-size: 14px; text-align: center; }
+  apple-pay-button { --apple-pay-button-width: 100%; --apple-pay-button-height: 50px; --apple-pay-button-border-radius: 8px; --apple-pay-button-padding: 0; display: block; }
 </style>
 </head>
 <body>
@@ -130,6 +366,7 @@ ${link ? `<meta property="og:title" content="${esc(`Paiement de ${amount}${name 
     ${text ? `<p class="text">${text}</p>` : ''}
   </div>
   ${button ? `<a class="btn" href="${esc(button.href)}" rel="nofollow">${svg(ICON.lock, 18)}${esc(button.label)}</a><p class="hint">Compte PayPal ou carte bancaire</p>` : ''}
+  ${checkout && link ? checkoutBlock(link, { ...checkout, label: name }) : ''}
   ${contact}
   ${link ? `<footer>${svg(ICON.lock, 14)}Paiement sécurisé par PayPal</footer>` : ''}
 </main>
@@ -140,6 +377,7 @@ ${link ? `<meta property="og:title" content="${esc(`Paiement de ${amount}${name 
 
 const payButton = (link, label) => ({ href: `/payer/${link.id}?go=1`, label: label ?? `Payer ${amountText(link.amount)}` })
 const VIEWS = {
+  checkout: (v) => ({ ...v, tone: 'blue', icon: 'card', title: 'Paiement en ligne' }),
   preview: (v) => ({ ...v, tone: 'blue', icon: 'card', title: 'Paiement en ligne', button: payButton(v.link), preview: true }),
   left: (v) => ({
     ...v,
@@ -206,6 +444,17 @@ const origin = (link) => {
   }
 }
 
+// Encaisse la commande que le client vient de valider (retour de PayPal ou bouton
+// de la page) et en tire les conséquences sur le lien.
+// → 'paid' | 'pending' | 'open' | 'declined' | 'invalid'
+async function settleLink(link, keys, orderId) {
+  const r = await settlePaypalOrder(keys, link, orderId)
+  if (r.state === 'paid') markLinkPaid(link, { paidAt: r.paidAt, ref: orderId, notify: true })
+  else if (r.state === 'pending') db.prepare("UPDATE payment_links SET provider_ref = ? WHERE id = ? AND status = 'en_attente'").run(orderId, link.id)
+  else if (r.state === 'invalid') console.log(`[paypal] lien ${link.id} : commande qui ne lui appartient pas (${orderId})`)
+  return r.state
+}
+
 // ---------- Ouverture du lien ----------
 
 payPublicRouter.get('/:id', async (req, res) => {
@@ -231,6 +480,10 @@ payPublicRouter.get('/:id', async (req, res) => {
       }
       if (r.state === 'pending') return render(res, VIEWS.pending(view))
     }
+    // Page de paiement (Apple Pay, carte, PayPal) ; la page PayPal classique
+    // n'est qu'un secours (?direct=1) quand les boutons ne peuvent pas s'afficher.
+    if (req.query.direct === undefined) return render(res, { ...VIEWS.checkout(view), checkout: { clientId: keys.clientId } })
+
     const base = origin(link)
     const order = await createPaypalOrder(keys, link, {
       brandName: view.company.name,
@@ -260,23 +513,52 @@ payPublicRouter.get('/:id/retour', async (req, res) => {
   if (!/^[A-Z0-9]{8,40}$/i.test(orderId)) return res.redirect(303, `/payer/${link.id}`)
 
   try {
-    const r = await settlePaypalOrder(keys, link, orderId)
-    if (r.state === 'paid') {
-      markLinkPaid(link, { paidAt: r.paidAt, ref: orderId, notify: true })
-      return res.redirect(303, `/payer/${link.id}`)
-    }
-    if (r.state === 'pending') {
-      db.prepare("UPDATE payment_links SET provider_ref = ? WHERE id = ? AND status = 'en_attente'").run(orderId, link.id)
-      return render(res, VIEWS.pending(view))
-    }
-    if (r.state === 'declined') return render(res, VIEWS.declined(view))
-    if (r.state === 'invalid') {
-      console.log(`[paypal] retour du lien ${link.id} avec une commande qui ne lui appartient pas (${orderId})`)
-      return render(res, VIEWS.unavailable(view))
-    }
+    const state = await settleLink(link, keys, orderId)
+    if (state === 'paid') return res.redirect(303, `/payer/${link.id}`)
+    if (state === 'pending') return render(res, VIEWS.pending(view))
+    if (state === 'declined') return render(res, VIEWS.declined(view))
+    if (state === 'invalid') return render(res, VIEWS.unavailable(view))
     return render(res, VIEWS.left(view))
   } catch (e) {
     console.log(`[paypal] retour du lien ${link.id} : ${e.message}`)
     render(res, VIEWS.unavailable(view))
+  }
+})
+
+// ---------- Boutons de la page de paiement ----------
+
+const inactiveLink = (res) => res.status(409).json({ error: 'Ce lien de paiement n’est plus actif.' })
+
+// Crée la commande du bouton que le client vient de toucher.
+payPublicRouter.post('/:id/commande', async (req, res) => {
+  const link = loadLink(req.params.id)
+  if (!link) return res.status(404).json({ error: 'Lien introuvable.' })
+  const keys = paypalKeys(link.team_id)
+  if (link.status !== 'en_attente' || !keys) return inactiveLink(res)
+  try {
+    const order = await createSdkOrder(keys, link, { brandName: companyForTeam(link.team_id).name, applePay: req.body?.applePay === true })
+    db.prepare("UPDATE payment_links SET provider_ref = ? WHERE id = ? AND status = 'en_attente'").run(order.id, link.id)
+    res.json({ id: order.id })
+  } catch (e) {
+    console.log(`[paypal] commande du lien ${link.id} : ${e.message}`)
+    res.status(502).json({ error: 'Le service de paiement ne répond pas.' })
+  }
+})
+
+// Encaisse la commande validée par le client (PayPal, carte ou Apple Pay). Un lien
+// déjà payé n'encaisse rien de plus : une commande validée en double expire sans débit.
+payPublicRouter.post('/:id/encaisser', async (req, res) => {
+  const link = loadLink(req.params.id)
+  if (!link) return res.status(404).json({ error: 'Lien introuvable.' })
+  if (link.status === 'paye') return res.json({ state: 'paid' })
+  const keys = paypalKeys(link.team_id)
+  if (link.status !== 'en_attente' || !keys) return inactiveLink(res)
+  const orderId = String(req.body?.orderId ?? '')
+  if (!/^[A-Z0-9]{8,40}$/i.test(orderId)) return res.status(400).json({ error: 'Commande invalide.' })
+  try {
+    res.json({ state: await settleLink(link, keys, orderId) })
+  } catch (e) {
+    console.log(`[paypal] encaissement du lien ${link.id} : ${e.message}`)
+    res.status(502).json({ error: 'Le service de paiement ne répond pas.' })
   }
 })

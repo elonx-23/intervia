@@ -105,6 +105,15 @@ app.use('/api/payments', paymentsRouter)
 // Lien de paiement PayPal ouvert par le client d'une entreprise (page publique).
 app.use('/payer', payPublicRouter)
 
+// Apple vérifie ce fichier (fourni par PayPal, le même pour tous les marchands)
+// avant d'autoriser Apple Pay sur ce domaine. Il doit répondre en 200 direct, sans
+// redirection, en application/octet-stream — d'où une route à part : express.static
+// ignore les dossiers cachés comme .well-known.
+const appleDomainFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'apple-developer-merchantid-domain-association')
+app.get('/.well-known/apple-developer-merchantid-domain-association', (req, res) =>
+  res.set('Cache-Control', 'no-cache').type('application/octet-stream').sendFile(appleDomainFile),
+)
+
 // Sert le frontend buildé (npm run build → dist/) depuis ce même serveur,
 // sur le même port/origine que l'API — c'est ce que suppose déjà le
 // frontend (apiFetch appelle des chemins relatifs comme "/api/…", jamais

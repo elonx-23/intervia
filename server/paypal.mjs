@@ -91,19 +91,42 @@ async function api(keys, method, path, body, headers = {}) {
 
 const money = (n) => (Math.round(Number(n) * 100) / 100).toFixed(2)
 
+const purchaseUnit = (link) => ({
+  reference_id: link.id,
+  custom_id: link.id,
+  description: link.description.slice(0, 127),
+  amount: { currency_code: 'EUR', value: money(link.amount) },
+})
+
+// Commande pour les boutons de la page de paiement (SDK JavaScript de PayPal :
+// Apple Pay, carte bancaire, compte PayPal). Sans « payment_source » : c'est le
+// bouton choisi par le client qui le fixe. Pour Apple Pay, la commande reste
+// nue — l'adresse n'a pas à être demandée, la feuille Apple Pay ne la réclame pas.
+export async function createSdkOrder(keys, link, { brandName, applePay = false }) {
+  const order = await api(keys, 'POST', '/v2/checkout/orders', {
+    intent: 'CAPTURE',
+    purchase_units: [purchaseUnit(link)],
+    ...(applePay
+      ? {}
+      : {
+          application_context: {
+            brand_name: brandName ? brandName.slice(0, 127) : undefined,
+            locale: 'fr-FR',
+            shipping_preference: 'NO_SHIPPING',
+            user_action: 'PAY_NOW',
+          },
+        }),
+  })
+  if (!order.id) throw new PaypalError('PayPal n’a pas renvoyé de commande.')
+  return { id: order.id }
+}
+
 // Commande PayPal pour un lien : montant et motif du lien, nom de
 // l'entreprise sur la page PayPal, retour vers /payer/:id/retour.
 export async function createPaypalOrder(keys, link, { brandName, returnUrl, cancelUrl }) {
   const order = await api(keys, 'POST', '/v2/checkout/orders', {
     intent: 'CAPTURE',
-    purchase_units: [
-      {
-        reference_id: link.id,
-        custom_id: link.id,
-        description: link.description.slice(0, 127),
-        amount: { currency_code: 'EUR', value: money(link.amount) },
-      },
-    ],
+    purchase_units: [purchaseUnit(link)],
     payment_source: {
       paypal: {
         experience_context: {
