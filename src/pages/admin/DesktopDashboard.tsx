@@ -10,7 +10,7 @@ import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { useAuth } from '@/lib/auth'
-import { getAdminOverview, PERIODS, rangeFor, type AdminOverview, type DayPoint, type PeriodKey } from '@/lib/dashboard'
+import { getAdminOverview, isoDay, PERIODS, rangeFor, spanDays, type AdminOverview, type DateRange, type DayPoint, type PeriodInfo, type PeriodKey } from '@/lib/dashboard'
 import { friendlyError } from '@/lib/errors'
 import { listNotifications, type PseNotification } from '@/lib/notifications'
 import { TONE_ICON } from '@/lib/tones'
@@ -43,7 +43,7 @@ const METRIC_ORDER: MetricKey[] = ['ca', 'interventions', 'terminees', 'signes']
 
 // ---------- Données en direct ----------
 
-function useAdminOverview(period: PeriodKey) {
+function useAdminOverview(period: PeriodKey, custom: DateRange) {
   const { session } = useAuth()
   const [data, setData] = React.useState<AdminOverview | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -57,7 +57,7 @@ function useAdminOverview(period: PeriodKey) {
     const mine = ++sequence.current
     setBusy(true)
     try {
-      const { from, to } = rangeFor(period)
+      const { from, to } = rangeFor(period, custom)
       const next = await getAdminOverview(session.sessionId, from, to)
       if (mine !== sequence.current) return
       setData(next)
@@ -68,7 +68,7 @@ function useAdminOverview(period: PeriodKey) {
     } finally {
       if (mine === sequence.current) setBusy(false)
     }
-  }, [session, period])
+  }, [session, period, custom])
 
   React.useEffect(() => {
     load()
@@ -98,41 +98,156 @@ function useAdminOverview(period: PeriodKey) {
 
 // ---------- Sélecteur de période ----------
 
-function PeriodTabs({ value, onChange }: { value: PeriodKey; onChange: (p: PeriodKey) => void }) {
+// Informations d'affichage d'une période : « Personnalisée » prend le nom de ses dates.
+const dayText = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+function describePeriod(period: PeriodKey, custom: DateRange): PeriodInfo {
+  const base = PERIODS.find((p) => p.key === period)!
+  if (period !== 'perso') return base
+  const days = spanDays(custom)
+  return {
+    ...base,
+    label: custom.from === custom.to ? dayText(custom.from) : `${dayText(custom.from)} – ${dayText(custom.to)}`,
+    days,
+    previousLabel: days === 1 ? 'la veille' : `les ${days} jours précédents`,
+    compareTo: days === 1 ? 'à la veille' : `aux ${days} jours précédents`,
+  }
+}
+
+const MAX_CUSTOM_DAYS = 366
+
+// Choix d'une période : les raccourcis, et « Personnalisée » qui ouvre deux dates (du… au…).
+function PeriodTabs({ value, custom, onChange, onCustom }: { value: PeriodKey; custom: DateRange; onChange: (p: PeriodKey) => void; onCustom: (r: DateRange) => void }) {
+  const [open, setOpen] = React.useState(false)
+  const [draft, setDraft] = React.useState<DateRange>(custom)
+  const box = React.useRef<HTMLDivElement>(null)
+
+  // Ferme le panneau d'un clic en dehors ou d'Échap.
+  React.useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+
+  const today = isoDay(new Date())
+  const problem =
+    !draft.from || !draft.to
+      ? 'Choisis les deux dates.'
+      : draft.from > draft.to
+        ? 'La date de début doit précéder celle de fin.'
+        : draft.to > today
+          ? "La date de fin ne peut pas être dans le futur."
+          : spanDays(draft) > MAX_CUSTOM_DAYS
+            ? `Au plus ${MAX_CUSTOM_DAYS} jours.`
+            : null
+
+  const apply = () => {
+    if (problem) return
+    onCustom(draft)
+    onChange('perso')
+    setOpen(false)
+  }
+
   return (
-    <div role="tablist" aria-label="Période" className="flex rounded-xl bg-secondary p-1">
-      {PERIODS.map((p) => (
-        <button
-          key={p.key}
-          type="button"
-          role="tab"
-          aria-selected={value === p.key}
-          onClick={() => onChange(p.key)}
-          className={cn(
-            'rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-            value === p.key ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+    <div ref={box} className="relative max-w-full">
+      <div role="tablist" aria-label="Période" className="flex max-w-full overflow-x-auto rounded-xl bg-secondary p-1">
+        {PERIODS.map((p) => (
+          <button
+            key={p.key}
+            type="button"
+            role="tab"
+            aria-selected={value === p.key}
+            aria-expanded={p.key === 'perso' ? open : undefined}
+            onClick={() => {
+              if (p.key === 'perso') {
+                setDraft(custom)
+                setOpen((o) => !o)
+              } else {
+                setOpen(false)
+                onChange(p.key)
+              }
+            }}
+            className={cn(
+              'shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              value === p.key ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {p.key === 'perso' && value === 'perso' ? describePeriod('perso', custom).label : p.label}
+          </button>
+        ))}
+      </div>
+
+      {open && (
+        <div className="absolute top-full right-0 z-30 mt-2 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl border border-border bg-popover p-4 shadow-xl" role="dialog" aria-label="Période personnalisée">
+          <p className="text-sm font-semibold">Période personnalisée</p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              Du
+              <input
+                type="date"
+                max={today}
+                value={draft.from}
+                onChange={(e) => setDraft((d) => ({ ...d, from: e.target.value }))}
+                className="h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+              />
+            </label>
+            <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              Au
+              <input
+                type="date"
+                max={today}
+                value={draft.to}
+                onChange={(e) => setDraft((d) => ({ ...d, to: e.target.value }))}
+                className="h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+              />
+            </label>
+          </div>
+          {problem ? (
+            <p className="text-xs text-destructive">{problem}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {spanDays(draft)} jour{spanDays(draft) > 1 ? 's' : ''} · comparé aux {spanDays(draft)} jour{spanDays(draft) > 1 ? 's' : ''} d'avant
+            </p>
           )}
-        >
-          {p.label}
-        </button>
-      ))}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setOpen(false)} className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">
+              Annuler
+            </button>
+            <button
+              type="button"
+              onClick={apply}
+              disabled={Boolean(problem)}
+              className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+            >
+              Appliquer
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
+// Jours regroupés par semaine au-delà de ~6 mois, pour que la courbe reste lisible.
+const bucketFor = (range: DateRange) => (spanDays(range) > 200 ? 7 : 1)
+
 // ---------- Grande courbe ----------
 
-function MainChart({ data, metric, period, live }: { data: AdminOverview; metric: MetricKey; period: PeriodKey; live: boolean }) {
+function MainChart({ data, metric, periodInfo, live }: { data: AdminOverview; metric: MetricKey; periodInfo: PeriodInfo; live: boolean }) {
   const m = METRICS[metric]
   const [view, setView] = React.useState<'graphique' | 'tableau'>('graphique')
-  const bucket = period === '12m' ? 7 : 1
+  const bucket = bucketFor(data.range)
   const series = React.useMemo(() => bucketDays(data.series, bucket), [data.series, bucket])
   const seriesPrev = React.useMemo(() => bucketDays(data.series_prev, bucket), [data.series_prev, bucket])
   const current = series.map((d): SeriesPoint => ({ date: d.date, value: d[m.series] as number }))
   const previous = seriesPrev.map((d): SeriesPoint => ({ date: d.date, value: d[m.series] as number }))
   const total = data.current[m.figure]
   const before = data.previous[m.figure]
-  const periodInfo = PERIODS.find((p) => p.key === period)!
 
   return (
     <Panel
@@ -178,7 +293,7 @@ function MainChart({ data, metric, period, live }: { data: AdminOverview; metric
         <AreaChart data={current} prev={previous} format={m.format} axisFormat={m.axis} label={m.title} previousLabel={periodInfo.previousLabel} live={live} />
       ) : (
         <DataTable
-          head={['Jour', m.label, 'Période précédente']}
+          head={[data.range.from === data.range.to ? 'Heure' : 'Jour', m.label, 'Période précédente']}
           rows={current.map((p, i) => [longDay(p.date), m.format(p.value), previous[i] ? m.format(previous[i].value) : '—'])}
         />
       )}
@@ -464,21 +579,23 @@ export default function DesktopDashboard() {
   const { session } = useAuth()
   const [period, setPeriod] = React.useState<PeriodKey>('30j')
   const [metric, setMetric] = React.useState<MetricKey>('ca')
-  const { data, error, busy, updatedAt } = useAdminOverview(period)
+  // Dates de « Personnalisée » (les 14 derniers jours au départ).
+  const [custom, setCustom] = React.useState<DateRange>(() => rangeFor('7j'))
+  const { data, error, busy, updatedAt } = useAdminOverview(period, custom)
   const now = useNow(1000)
 
-  const bucket = period === '12m' ? 7 : 1
+  const bucket = data ? bucketFor(data.range) : 1
   const sparkSeries = React.useMemo(() => (data ? bucketDays(data.series, bucket) : []), [data, bucket])
-  const periodInfo = PERIODS.find((p) => p.key === period)!
+  const periodInfo = describePeriod(period, custom)
   const hello = session?.firstName || session?.technicienFirstName || ''
 
   return (
     <Page
       title="Tableau de bord"
       toolbar={
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex min-w-0 items-center gap-3">
           <LiveBadge updatedAt={updatedAt} now={now} busy={busy} />
-          <PeriodTabs value={period} onChange={setPeriod} />
+          <PeriodTabs value={period} custom={custom} onChange={setPeriod} onCustom={setCustom} />
         </div>
       }
     >
@@ -523,7 +640,7 @@ export default function DesktopDashboard() {
 
           <div className="grid gap-4 xl:grid-cols-12">
             <div className="xl:col-span-8">
-              <MainChart data={data} metric={metric} period={period} live={!busy} />
+              <MainChart data={data} metric={metric} periodInfo={periodInfo} live={!busy} />
             </div>
             <div className="xl:col-span-4">
               <ActivityFeed />

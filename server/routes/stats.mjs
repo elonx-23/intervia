@@ -245,9 +245,17 @@ function dayDiff(later, earlier) {
   return Math.round((ms(later) - ms(earlier)) / 86400000)
 }
 
+// Heure de Paris sur deux chiffres (« 09 », « 14 »).
+const parisHourPad = (iso) =>
+  String(parseInt(new Date(iso).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }), 10) % 24).padStart(2, '0')
+
 function periodFigures(teamId, from, to) {
   const [start, end] = bounds(from, to)
-  const days = daysBetween(from, to)
+  // Un seul jour (aujourd'hui, hier) : les courbes passent à l'heure (24 points « AAAA-MM-JJTHH »)
+  // au lieu d'un unique point.
+  const hourly = from === to
+  const days = hourly ? Array.from({ length: 24 }, (_, h) => `${from}T${String(h).padStart(2, '0')}`) : daysBetween(from, to)
+  const slotOf = (iso) => (hourly ? `${parisDay(iso)}T${parisHourPad(iso)}` : parisDay(iso))
   const zero = () => new Map(days.map((d) => [d, 0]))
   const add = (map, day, n = 1) => {
     if (map.has(day)) map.set(day, map.get(day) + n)
@@ -265,25 +273,25 @@ function periodFigures(teamId, from, to) {
   for (const d of factures) {
     const ttc = totalTTC(d)
     ca += ttc
-    add(caByDay, parisDay(d.paid_at), ttc)
+    add(caByDay, slotOf(d.paid_at), ttc)
   }
 
   const created = db.prepare('SELECT created_at FROM interventions WHERE team_id = ? AND created_at >= ? AND created_at < ?').all(teamId, start, end)
-  for (const r of created) add(interventionsByDay, parisDay(r.created_at))
+  for (const r of created) add(interventionsByDay, slotOf(r.created_at))
 
   const done = db
     .prepare(`SELECT ${DONE_AT} AS t FROM interventions WHERE status IN ${DONE} AND team_id = ? AND ${DONE_AT} >= ? AND ${DONE_AT} < ?`)
     .all(teamId, start, end)
-  for (const r of done) add(termineesByDay, parisDay(r.t))
+  for (const r of done) add(termineesByDay, slotOf(r.t))
 
   const devis = db
     .prepare(
-      "SELECT issue_date, status FROM documents WHERE kind = 'devis' AND team_id = ? AND deleted_at IS NULL AND status != 'brouillon' AND issue_date BETWEEN ? AND ?",
+      "SELECT issue_date, status, created_at FROM documents WHERE kind = 'devis' AND team_id = ? AND deleted_at IS NULL AND status != 'brouillon' AND issue_date BETWEEN ? AND ?",
     )
     .all(teamId, from, to)
   let signes = 0
   for (const d of devis) {
-    const day = d.issue_date.slice(0, 10)
+    const day = hourly ? slotOf(d.created_at) : d.issue_date.slice(0, 10)
     add(devisByDay, day)
     if (d.status === 'signe') {
       signes += 1

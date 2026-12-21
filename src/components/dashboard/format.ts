@@ -16,9 +16,14 @@ export function compactEuro(n: number) {
   return `${Math.round(n)} €`
 }
 
-export const shortDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+// Un point de courbe est un jour (« 2026-12-21 ») ou, pour une période d'un seul jour, une heure (« 2026-12-21T14 »).
+const isHour = (iso: string) => iso.length > 10
+const hourOf = (iso: string) => `${Number(iso.slice(11, 13))} h`
+export const shortDay = (iso: string) => (isHour(iso) ? hourOf(iso) : new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))
 export const longDay = (iso: string) =>
-  new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+  isHour(iso)
+    ? `${Number(iso.slice(11, 13))} h – ${Number(iso.slice(11, 13)) + 1} h`
+    : new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
 
 // Écart entre la période et la précédente. « new » = rien avant, quelque chose maintenant.
 export type Delta = { kind: 'up' | 'down' | 'flat' | 'new' | 'none'; pct: number }

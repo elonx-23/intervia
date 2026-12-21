@@ -73,19 +73,49 @@ export function isoDay(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export type PeriodKey = '7j' | '30j' | '90j' | '12m'
+export type PeriodKey = 'auj' | 'hier' | '7j' | '30j' | '90j' | '12m' | 'perso'
 
-export const PERIODS: Array<{ key: PeriodKey; label: string; days: number; previousLabel: string; compareTo: string }> = [
+export interface PeriodInfo {
+  key: PeriodKey
+  label: string
+  days: number
+  previousLabel: string
+  compareTo: string
+}
+
+export const PERIODS: PeriodInfo[] = [
+  { key: 'auj', label: "Aujourd'hui", days: 1, previousLabel: 'hier', compareTo: 'à hier' },
+  { key: 'hier', label: 'Hier', days: 1, previousLabel: 'avant-hier', compareTo: 'à avant-hier' },
   { key: '7j', label: '7 jours', days: 7, previousLabel: 'les 7 jours précédents', compareTo: 'aux 7 jours précédents' },
   { key: '30j', label: '30 jours', days: 30, previousLabel: 'les 30 jours précédents', compareTo: 'aux 30 jours précédents' },
   { key: '90j', label: '90 jours', days: 90, previousLabel: 'les 90 jours précédents', compareTo: 'aux 90 jours précédents' },
   { key: '12m', label: '12 mois', days: 365, previousLabel: "l'année précédente", compareTo: "à l'année précédente" },
+  { key: 'perso', label: 'Personnalisée', days: 0, previousLabel: 'la période précédente', compareTo: 'à la période précédente' },
 ]
 
-// Du premier au dernier jour de la période, aujourd'hui inclus.
-export function rangeFor(period: PeriodKey) {
-  const days = PERIODS.find((p) => p.key === period)?.days ?? 30
+export interface DateRange {
+  from: string
+  to: string
+}
+
+// Nombre de jours d'une période (bornes incluses).
+export function spanDays(range: DateRange) {
+  const ms = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)))
+  return Math.round((ms(range.to) - ms(range.from)) / 86400000) + 1
+}
+
+// Du premier au dernier jour de la période, aujourd'hui inclus. « Aujourd'hui » et « Hier » sont un seul
+// jour ; « Personnalisée » prend les dates choisies.
+export function rangeFor(period: PeriodKey, custom?: DateRange): DateRange {
   const to = new Date()
+  if (period === 'auj') return { from: isoDay(to), to: isoDay(to) }
+  if (period === 'hier') {
+    const y = new Date()
+    y.setDate(y.getDate() - 1)
+    return { from: isoDay(y), to: isoDay(y) }
+  }
+  if (period === 'perso' && custom) return custom
+  const days = PERIODS.find((p) => p.key === period)?.days || 30
   const from = new Date()
   from.setDate(from.getDate() - (days - 1))
   return { from: isoDay(from), to: isoDay(to) }

@@ -120,13 +120,13 @@ export function KpiCard({
 // « En direct » : point qui pulse + « mis à jour il y a 12 s ».
 export function LiveBadge({ updatedAt, now, busy }: { updatedAt: number | null; now: number; busy: boolean }) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
+    <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground">
       <span className="relative flex size-2">
         <span className="viz-ping absolute inline-flex size-full rounded-full bg-success" />
         <span className="relative inline-flex size-2 rounded-full bg-success" />
       </span>
       <span className="font-medium text-foreground">En direct</span>
-      <span aria-live="off">{busy ? 'actualisation…' : updatedAt ? `mis à jour ${relativeTime(new Date(updatedAt).toISOString(), now)}` : ''}</span>
+      <span aria-live="off" className="hidden 2xl:inline">{busy ? 'actualisation…' : updatedAt ? `mis à jour ${relativeTime(new Date(updatedAt).toISOString(), now)}` : ''}</span>
     </span>
   )
 }
