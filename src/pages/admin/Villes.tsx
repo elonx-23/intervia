@@ -1,6 +1,6 @@
-import { MapPin } from 'lucide-react'
+import { ArrowLeft, FileText, MapPin } from 'lucide-react'
 import * as React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { Loader } from '@/components/Loader'
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +19,7 @@ import {
   getVillesSummary,
   type CountLabel,
   type VilleDetail,
+  type VilleRow,
   type VillesRange,
   type VillesSummary,
 } from '@/lib/villes'
@@ -27,6 +28,7 @@ const eur = (n: number) => `${n.toLocaleString('fr-FR', { maximumFractionDigits:
 const arrLabel = (n: number) => (n === 1 ? '1er' : `${n}e`)
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: '2-digit' })
 const fmtMinutes = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`)
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`
 
 // Périodes en un clic. « Tout » (par défaut) regroupe toutes les interventions.
 const PERIODS = [
@@ -50,17 +52,12 @@ function rangeOf(key: PeriodKey): VillesRange {
 // Sélection : une ville, et pour Paris un arrondissement (null = tout Paris, 'autre' = sans arrondissement).
 type Arr = number | 'autre' | null
 
-function Chip({
-  active,
-  dim,
-  onClick,
-  children,
-}: {
-  active: boolean
-  dim?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
+// Teinte de la bulle proportionnelle à l'activité (carte de chaleur) : 0 = neutre, max = bien marquée.
+const heat = (value: number, max: number) => ({
+  background: `color-mix(in oklab, var(--primary) ${value > 0 ? 6 + Math.round((value / Math.max(1, max)) * 24) : 0}%, var(--card))`,
+})
+
+function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -69,16 +66,11 @@ function Chip({
       className={cn(
         'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
         active ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-secondary',
-        dim && !active && 'opacity-50',
       )}
     >
       {children}
     </button>
   )
-}
-
-function Count({ n, active }: { n: number; active: boolean }) {
-  return <span className={cn('tabular-nums', active ? 'text-primary-foreground/80' : 'text-muted-foreground/70')}>{n}</span>
 }
 
 function Figure({ label, value }: { label: string; value: string }) {
@@ -112,13 +104,65 @@ function BarList({ items }: { items: CountLabel[] }) {
   )
 }
 
+// Une ville = une bulle : nombre d'interventions en grand, part de l'activité, terminées, CA payé,
+// rapports. Paris, la plus grosse, est plus large et cite ses arrondissements les plus actifs.
+function CityBubble({ city, max, onOpen }: { city: VilleRow; max: number; onOpen: () => void }) {
+  const isParis = city.key === 'paris'
+  const topArr = isParis
+    ? [...(city.arrondissements ?? [])]
+        .filter((a) => a.arr !== null && a.interventions > 0)
+        .sort((a, b) => b.interventions - a.interventions)
+        .slice(0, 3)
+    : []
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn(
+        'group relative flex flex-col gap-3 overflow-hidden rounded-3xl border border-border/70 p-4 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none',
+        isParis ? 'col-span-2' : '',
+      )}
+      style={isParis ? { background: 'color-mix(in oklab, var(--primary) 14%, var(--card))' } : heat(city.interventions, max)}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-2xl bg-primary/15 text-primary">
+          <MapPin className="size-[18px]" />
+        </span>
+        {city.rapports > 0 && (
+          <Badge variant="violet" className="gap-1">
+            <FileText /> {plural(city.rapports, 'rapport')}
+          </Badge>
+        )}
+      </div>
+      <div className="min-w-0">
+        <p className="truncate text-base font-semibold tracking-tight">{city.label}</p>
+        <p className="flex items-baseline gap-1.5">
+          <span className={cn('font-bold tracking-tight tabular-nums', isParis ? 'text-4xl' : 'text-3xl')}>{city.interventions}</span>
+          <span className="text-sm text-muted-foreground">intervention{city.interventions > 1 ? 's' : ''}</span>
+        </p>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(city.interventions > 0 ? 4 : 0, (city.interventions / Math.max(1, max)) * 100)}%` }} />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+        <span>{city.terminees} terminée{city.terminees > 1 ? 's' : ''}</span>
+        <span className="font-medium text-foreground">{eur(city.ca)}</span>
+      </div>
+      {topArr.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Les plus actifs : {topArr.map((a) => `${arrLabel(a.arr as number)} (${a.interventions})`).join(' · ')}
+        </p>
+      )}
+    </button>
+  )
+}
+
 const PAGE = 30
 
 export default function Villes() {
   const { session } = useAuth()
+  const [params, setParams] = useSearchParams()
   const [period, setPeriod] = React.useState<PeriodKey>('tout')
-  const [city, setCity] = React.useState<string | null>(null)
-  const [arr, setArr] = React.useState<Arr>(null)
   const [summary, setSummary] = React.useState<VillesSummary | null>(null)
   const [detail, setDetail] = React.useState<VilleDetail | null>(null)
   const [detailKey, setDetailKey] = React.useState('')
@@ -126,14 +170,21 @@ export default function Villes() {
   const [shown, setShown] = React.useState(PAGE)
   const loaded = React.useRef(false)
 
-  const range = React.useMemo(() => rangeOf(period), [period])
+  // La sélection vit dans l'adresse (?ville=paris&arr=11) : « retour » ramène à la liste des villes.
+  const cityParam = params.get('ville')
+  const arrParam = params.get('arr')
+  const arr: Arr = arrParam === 'autre' ? 'autre' : arrParam && Number.isInteger(Number(arrParam)) ? Number(arrParam) : null
+  const openCity = (key: string) => setParams({ ville: key })
+  const openArr = (a: Arr) => setParams(a === null ? { ville: 'paris' } : { ville: 'paris', arr: String(a) })
+  const back = () => setParams({})
 
-  // Ville affichée : celle choisie, sinon la plus active (si la choisie n'existe plus, la plus active aussi).
+  const range = React.useMemo(() => rangeOf(period), [period])
   const cities = summary?.cities ?? []
-  const current = cities.find((c) => c.key === city) ?? cities[0] ?? null
+  const current = cityParam ? (cities.find((c) => c.key === cityParam) ?? null) : null
   const currentKey = current?.key ?? null
   const isParis = currentKey === 'paris'
   const effectiveArr: Arr = isParis ? arr : null
+  const maxInterventions = Math.max(1, ...cities.map((c) => c.interventions))
 
   const loadSummary = React.useCallback(async () => {
     if (!session) return
@@ -176,13 +227,18 @@ export default function Villes() {
   }, [loadSummary, loadDetail])
   useLiveEvents(['interventions_changed', 'documents_changed', 'reports_changed'], refresh)
 
-  const title = detail && detailKey === selectionKey ? detail.label : current?.label
-  const scopeTitle = !current ? '' : isParis && effectiveArr !== null ? `Paris ${effectiveArr === 'autre' ? '— autres adresses' : `${arrLabel(effectiveArr)} arrondissement`}` : (title ?? current.label)
   const stale = detailKey !== selectionKey
+  const scopeTitle = !current
+    ? ''
+    : isParis && effectiveArr !== null
+      ? `Paris ${effectiveArr === 'autre' ? '— autres adresses' : `${arrLabel(effectiveArr)} arrondissement`}`
+      : current.label
+  const parisRow = isParis ? current : null
+  const maxArr = Math.max(1, ...(parisRow?.arrondissements ?? []).map((a) => a.interventions))
 
   return (
     <Page title="Villes">
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-5">
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
           {PERIODS.map((p) => (
             <Chip key={p.key} active={period === p.key} onClick={() => setPeriod(p.key)}>
@@ -196,47 +252,81 @@ export default function Villes() {
 
         {summary && cities.length === 0 && <EmptyState label="Aucune intervention ni aucun rapport sur cette période" />}
 
-        {summary && current && (
+        {/* ---------- Toutes les villes : une bulle par ville ---------- */}
+        {summary && cities.length > 0 && !current && (
           <>
-            {/* Un onglet par ville, les plus actives d'abord */}
-            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Villes">
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {plural(cities.length, 'ville')} · {plural(summary.totals.interventions, 'intervention')} · {eur(summary.totals.ca)} encaissés ·{' '}
+              {plural(summary.totals.rapports, 'rapport')}
+            </p>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4" aria-label="Villes">
               {cities.map((c) => (
-                <Chip
-                  key={c.key}
-                  active={c.key === currentKey}
-                  onClick={() => {
-                    setCity(c.key)
-                    setArr(null)
-                  }}
-                >
-                  {c.label} <Count n={c.interventions} active={c.key === currentKey} />
-                </Chip>
+                <CityBubble key={c.key} city={c} max={maxInterventions} onOpen={() => openCity(c.key)} />
               ))}
             </div>
+          </>
+        )}
 
-            {/* Paris : un onglet par arrondissement */}
-            {isParis && current.arrondissements && (
-              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Arrondissements de Paris">
-                <Chip active={effectiveArr === null} onClick={() => setArr(null)}>
-                  Tout Paris <Count n={current.interventions} active={effectiveArr === null} />
-                </Chip>
-                {current.arrondissements.map((a) => {
-                  const value: Arr = a.arr ?? 'autre'
-                  const active = effectiveArr === value
-                  return (
-                    <Chip key={String(value)} active={active} dim={a.interventions + a.rapports === 0} onClick={() => setArr(value)}>
-                      {a.arr === null ? 'Autres' : arrLabel(a.arr)} <Count n={a.interventions} active={active} />
-                    </Chip>
-                  )
-                })}
+        {/* ---------- Une ville ---------- */}
+        {summary && current && (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="outline" size="sm" onClick={back}>
+                <ArrowLeft className="size-4" /> Toutes les villes
+              </Button>
+              <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+                <MapPin className="size-4 text-muted-foreground" /> {scopeTitle}
+              </h2>
+            </div>
+
+            {/* Paris : une bulle par arrondissement, plus foncée quand il y a plus d'activité */}
+            {parisRow?.arrondissements && (
+              <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 lg:grid-cols-7 xl:grid-cols-11" aria-label="Arrondissements de Paris">
+                  <button
+                    type="button"
+                    onClick={() => openArr(null)}
+                    aria-pressed={effectiveArr === null}
+                    className={cn(
+                      'col-span-2 flex flex-col items-center justify-center rounded-2xl border px-2 py-2.5 text-center transition-all hover:-translate-y-0.5 hover:shadow-sm xl:col-span-1',
+                      effectiveArr === null ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border/70 bg-card',
+                    )}
+                  >
+                    <span className="text-xs font-semibold">Tout Paris</span>
+                    <span className="text-lg font-bold tabular-nums">{parisRow.interventions}</span>
+                  </button>
+                  {parisRow.arrondissements.map((a) => {
+                    const value: Arr = a.arr ?? 'autre'
+                    const active = effectiveArr === value
+                    return (
+                      <button
+                        key={String(value)}
+                        type="button"
+                        onClick={() => openArr(value)}
+                        aria-pressed={active}
+                        style={active ? undefined : heat(a.interventions, maxArr)}
+                        className={cn(
+                          'relative flex flex-col items-center justify-center rounded-2xl border px-1 py-2.5 text-center transition-all hover:-translate-y-0.5 hover:shadow-sm',
+                          active ? 'border-primary bg-primary text-primary-foreground shadow-sm' : 'border-border/60',
+                          !active && a.interventions + a.rapports === 0 && 'opacity-50',
+                        )}
+                      >
+                        <span className="text-xs font-semibold">{a.arr === null ? 'Autres' : arrLabel(a.arr)}</span>
+                        <span className="text-lg font-bold tabular-nums">{a.interventions}</span>
+                        {a.rapports > 0 && (
+                          <span className={cn('absolute top-1.5 right-1.5 size-1.5 rounded-full', active ? 'bg-primary-foreground' : 'bg-violet-500')} title={plural(a.rapports, 'rapport')} />
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Plus la bulle est foncée, plus il y a d'interventions · <span className="mr-0.5 inline-block size-1.5 rounded-full bg-violet-500 align-middle" /> rapports rédigés
+                </p>
               </div>
             )}
 
             <div className={cn('flex flex-col gap-4 transition-opacity', stale && 'opacity-60')}>
-              <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-                <MapPin className="size-4 text-muted-foreground" /> {scopeTitle}
-              </h2>
-
               {!detail && <Loader className="py-10" />}
 
               {detail && (
@@ -351,6 +441,16 @@ export default function Villes() {
               )}
             </div>
           </>
+        )}
+
+        {/* Une adresse ?ville= qui ne correspond à aucune ville (période sans activité…) : retour à la liste. */}
+        {summary && cityParam && !current && cities.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            Aucune activité à « {cityParam} » sur cette période.{' '}
+            <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={back}>
+              Voir toutes les villes
+            </button>
+          </p>
         )}
       </div>
     </Page>
