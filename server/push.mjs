@@ -27,17 +27,21 @@ if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
 // partir tout de suite (device hors-ligne, erreur réseau…).
 export async function pushNotification(n) {
   const subs =
-    n.recipient_role === 'admin'
-      ? db.prepare("SELECT * FROM push_subscriptions WHERE recipient_role = 'admin' AND team_id = ?").all(n.team_id)
-      : db
-          .prepare("SELECT * FROM push_subscriptions WHERE recipient_role = 'technicien' AND recipient_technicien_id = ?")
-          .all(n.recipient_technicien_id)
+    n.recipient_role === 'user'
+      ? db.prepare('SELECT * FROM push_subscriptions WHERE user_id = ?').all(n.recipient_user_id)
+      : n.recipient_role === 'admin'
+        ? db.prepare("SELECT * FROM push_subscriptions WHERE recipient_role = 'admin' AND team_id = ?").all(n.team_id)
+        : db
+            .prepare("SELECT * FROM push_subscriptions WHERE recipient_role = 'technicien' AND recipient_technicien_id = ?")
+            .all(n.recipient_technicien_id)
 
   // Lien à ouvrir au toucher, et nombre de non lues pour la pastille de
   // l'icône de l'app.
   const data = typeof n.data === 'string' ? JSON.parse(n.data) : (n.data ?? {})
   const unread =
-    n.recipient_role === 'admin'
+    n.recipient_role === 'user'
+      ? db.prepare("SELECT COUNT(*) AS c FROM notifications WHERE recipient_role = 'user' AND recipient_user_id = ? AND read_at IS NULL").get(n.recipient_user_id).c
+      : n.recipient_role === 'admin'
       ? db
           .prepare("SELECT COUNT(*) AS c FROM notifications WHERE recipient_role = 'admin' AND team_id = ? AND read_at IS NULL")
           .get(n.team_id).c

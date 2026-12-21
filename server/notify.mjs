@@ -54,6 +54,19 @@ export function notifyAdmin(teamId, type, title, body, data = {}) {
   broadcast('notifications_changed', {}, teamId)
 }
 
+// Notification adressée à UNE personne (rappels d'agenda…) : elle la reçoit dans l'app et en notification sur ses appareils,
+// quel que soit son rôle (administrateur, secrétariat, technicien).
+export function notifyUser(userId, teamId, type, title, body, data = {}) {
+  if (!userId) return
+  const id = uuid()
+  const createdAt = now()
+  db.prepare(
+    'INSERT INTO notifications (id, recipient_role, recipient_technicien_id, recipient_user_id, team_id, type, title, body, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, 'user', null, userId, teamId, type, title, body, JSON.stringify(data), createdAt)
+  pushSoon({ id, type, recipient_role: 'user', recipient_user_id: userId, recipient_technicien_id: null, team_id: teamId, title, body, data })
+  broadcast('notifications_changed', {}, teamId)
+}
+
 export function notifyTechnicien(technicienId, teamId, type, title, body, data = {}) {
   // Les préférences sont par personne, pas par adhésion — retrouver le
   // compte utilisateur propriétaire de cette ligne technicians (voir

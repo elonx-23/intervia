@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
+import { CalendarPlus, Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
 import * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -33,6 +33,7 @@ import {
   totalTTC,
   type PseDocument,
 } from '@/lib/documents'
+import { agendaLink } from '@/lib/agenda'
 import { friendlyError } from '@/lib/errors'
 import {
   assignIntervention,
@@ -52,7 +53,8 @@ export default function InterventionDetail() {
   const { id } = useParams()
   const { session } = useAuth()
   const navigate = useNavigate()
-  const { isStaff, can } = useAccess()
+  const { isStaff, can, isAdmin } = useAccess()
+  const canPlan = isAdmin || can('planning')
   const canEdit = can('interventions')
   const canDispatch = can('dispatch')
   const [creatingDevis, setCreatingDevis] = React.useState(false)
@@ -307,6 +309,23 @@ export default function InterventionDetail() {
                 {copied ? <Check className="size-4 text-tone-green" /> : <Copy className="size-4" />}
                 {copied ? 'Copié' : 'Copier'}
               </Button>
+              {canPlan && (
+                <Button variant="outline" size="sm" className="w-full" asChild>
+                  <Link
+                    to={agendaLink({
+                      type: 'intervention',
+                      titre: `${intervention.intervention_type} — ${intervention.client_first_name} ${intervention.client_last_name}`.trim(),
+                      client: `${intervention.client_first_name} ${intervention.client_last_name}`.trim(),
+                      tel: intervention.phone ?? undefined,
+                      adresse: [intervention.address, [intervention.postal_code, intervention.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+                      fiche: intervention.id,
+                      tech: intervention.technicien_id ?? undefined,
+                    })}
+                  >
+                    <CalendarPlus className="size-4 text-tone-violet" /> Programmer
+                  </Link>
+                </Button>
+              )}
             </div>
           )}
         </div>

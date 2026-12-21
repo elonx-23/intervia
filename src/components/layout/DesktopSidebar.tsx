@@ -1,5 +1,6 @@
 import {
   Bell,
+  CalendarDays,
   ChartColumnBig,
   ChevronDown,
   FilePen,
@@ -52,6 +53,7 @@ function secretaryGroups(can: (key: string) => boolean): SidebarGroup[] {
   const activity: SidebarItem[] = []
   if (can('interventions') || can('dispatch')) activity.push({ to: '/', label: 'Fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] })
   if (can('calls')) activity.push({ to: '/telephonie', label: 'Appels', icon: Phone, tone: SECTION_TONE.appels, also: ['/appels'] })
+  if (can('planning')) activity.push({ to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda })
   const docs: SidebarItem[] = can('documents')
     ? [
         { to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis },
@@ -79,6 +81,7 @@ function groupsFor(access: { isAdmin: boolean; isSecretary: boolean; can: (key: 
           { to: '/', label: 'Tableau de bord', icon: House, tone: 'blue', end: true },
           { to: '/interventions', label: 'Fiches', icon: Wrench, tone: SECTION_TONE.interventions },
           { to: '/telephonie', label: 'Appels', icon: Phone, tone: SECTION_TONE.appels, also: ['/appels'] },
+          { to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda },
         ],
       },
       {
@@ -106,6 +109,7 @@ function groupsFor(access: { isAdmin: boolean; isSecretary: boolean; can: (key: 
       label: 'Activité',
       items: [
         { to: '/', label: 'Mes fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] },
+        { to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda },
         { to: '/statistiques', label: 'Statistiques', icon: ChartColumnBig, tone: 'violet' },
       ],
     },

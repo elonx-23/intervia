@@ -12,6 +12,7 @@ import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { useAuth } from '@/lib/auth'
 import { getAdminOverview, isoDay, PERIODS, rangeFor, spanDays, type AdminOverview, type DateRange, type DayPoint, type PeriodInfo, type PeriodKey } from '@/lib/dashboard'
 import { friendlyError } from '@/lib/errors'
+import { UpcomingCard } from '@/components/agenda/UpcomingCard'
 import { listNotifications, type PseNotification } from '@/lib/notifications'
 import { TONE_ICON } from '@/lib/tones'
 import { cn } from '@/lib/utils'
@@ -654,6 +655,7 @@ export default function DesktopDashboard() {
             </div>
             <TechniciansPanel data={data} />
             <div className="flex flex-col gap-4 lg:col-span-2 xl:col-span-1">
+              <UpcomingCard />
               <ConversionPanel data={data} />
               <CallsPanel data={data} now={now} />
             </div>

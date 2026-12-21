@@ -381,6 +381,18 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_reports_team ON intervention_reports (te
 ensureColumn('calls', 'analyzed_at', 'TEXT')
 // « Rappelé » : l'appel n'a pas donné de fiche et le client a été recontacté (onglet « À rappeler »).
 ensureColumn('calls', 'callback_at', 'TEXT')
+// Notifications adressées à UNE personne, quel que soit son rôle (rappels d'agenda) ; abonnements push rattachés à la personne.
+ensureColumn('notifications', 'recipient_user_id', 'TEXT')
+ensureColumn('push_subscriptions', 'user_id', 'TEXT')
+// Abonnements push créés avant cette colonne : la personne se retrouve d'après son rôle (le technicien par sa ligne
+// technicians, l'administrateur par son équipe), pour que les rappels d'agenda arrivent sur les appareils déjà
+// activés sans qu'il faille se réabonner. Ne touche que les lignes encore vides.
+db.exec(`
+  UPDATE push_subscriptions SET user_id = (SELECT m.user_id FROM team_memberships m WHERE m.technicien_id = push_subscriptions.recipient_technicien_id)
+  WHERE user_id IS NULL AND recipient_role = 'technicien' AND recipient_technicien_id IS NOT NULL;
+  UPDATE push_subscriptions SET user_id = (SELECT u.id FROM users u WHERE u.team_id = push_subscriptions.team_id AND u.role = 'admin' ORDER BY u.created_at LIMIT 1)
+  WHERE user_id IS NULL AND recipient_role = 'admin' AND team_id IS NOT NULL;
+`)
 // Fiches « facturées » sans date de fin (facture créée sans passer par « terminée ») : leur date de fin est celle
 // de leur première facture, au lieu de retomber sur leur date de création dans les chiffres du tableau de bord.
 db.exec(`

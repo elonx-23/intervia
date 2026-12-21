@@ -1,4 +1,4 @@
-import { ClipboardList, FileText, ReceiptEuro, Sparkles, Wrench } from 'lucide-react'
+import { CalendarPlus, ClipboardList, FileText, ReceiptEuro, Sparkles, Wrench } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -76,6 +76,9 @@ export function useCreateActions() {
       ? [{ key: 'fiche', label: "Fiche d'intervention", icon: Wrench, onClick: () => navigate('/interventions/nouvelle'), tone: 'blue' as const }]
       : []),
     { key: 'rapport', label: "Rapport d'intervention", icon: ClipboardList, onClick: () => navigate('/rapports/nouveau'), tone: 'blue' },
+    ...(!isSecretary || can('planning')
+      ? [{ key: 'agenda', label: 'Événement agenda', icon: CalendarPlus, onClick: () => navigate('/agenda?nouveau=1'), tone: 'violet' as const }]
+      : []),
   ]
 
   return { actions, aiOpen, setAiOpen, creating, isAdmin: isAdmin || (isSecretary && can('documents')), isStaff: isAdmin || isSecretary }

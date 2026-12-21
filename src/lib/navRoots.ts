@@ -19,6 +19,7 @@ export const DESKTOP_SIDEBAR_ROOTS = [
   '/',
   '/interventions',
   '/telephonie',
+  '/agenda',
   '/devis',
   '/factures',
   '/paiements',
@@ -35,7 +36,7 @@ export const DESKTOP_SIDEBAR_ROOTS = [
 // étroite pour les formulaires (des champs de 1 000 px de large sont pénibles
 // à lire), moyenne pour une fiche ou un détail.
 export function desktopContentWidth(pathname: string) {
-  if (pathname === '/') return 'max-w-7xl'
+  if (pathname === '/' || pathname === '/agenda') return 'max-w-7xl'
   if (DESKTOP_SIDEBAR_ROOTS.includes(pathname)) return 'max-w-6xl'
   if (pathname.startsWith('/reglages/') || pathname === '/interventions/nouvelle' || pathname === '/rapports/nouveau') return 'max-w-2xl'
   return 'max-w-4xl'

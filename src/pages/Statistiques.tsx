@@ -1,4 +1,4 @@
-import { Flame, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
+import { CalendarPlus, Flame, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import * as React from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -14,6 +14,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
 import { useAccess, useAuth } from '@/lib/auth'
+import { agendaLink, addDays, ymd } from '@/lib/agenda'
 import { friendlyError } from '@/lib/errors'
 import { isoLocalDate } from '@/lib/utils'
 import {
@@ -189,7 +190,19 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? man
 
 // Onglet « À acquitter » : les factures émises que le client n'a pas encore payées,
 // les plus en retard d'abord — toutes périodes (c'est une liste de choses à relancer).
+// Bouton « programmer une relance » à côté d'une ligne : ouvre l'agenda avec l'événement déjà rempli, pour demain.
+function RelanceButton({ to, label }: { to: string; label: string }) {
+  return (
+    <Link to={to} aria-label={label} title={label} className="liquid flex w-11 shrink-0 items-center justify-center rounded-2xl border border-border bg-card text-muted-foreground hover:text-foreground">
+      <CalendarPlus className="size-5" />
+    </Link>
+  )
+}
+
 function AcquitterTab({ data, showTechnicien }: { data: AcquitterList | null; showTechnicien: boolean }) {
+  const { role, can } = useAccess()
+  const canPlan = role !== 'secretariat' || can('planning')
+  const tomorrow = ymd(addDays(new Date(), 1))
   if (!data) return <Loader className="py-10" />
   if (data.count === 0) return <EmptyState label="Toutes les factures sont acquittées" />
   return (
@@ -213,8 +226,9 @@ function AcquitterTab({ data, showTechnicien }: { data: AcquitterList | null; sh
       </Card>
       <div className="flex flex-col gap-2">
         {data.items.map((d) => (
-          <Link key={d.id} to={`/factures/${d.id}/modifier`}>
-            <Card className="py-3">
+          <div key={d.id} className="flex items-stretch gap-2">
+          <Link to={`/factures/${d.id}/modifier`} className="min-w-0 flex-1">
+            <Card className="h-full py-3">
               <CardContent className="flex items-start justify-between gap-3 px-3 text-sm">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate font-medium">
@@ -234,6 +248,13 @@ function AcquitterTab({ data, showTechnicien }: { data: AcquitterList | null; sh
               </CardContent>
             </Card>
           </Link>
+          {canPlan && (
+            <RelanceButton
+              label="Programmer une relance"
+              to={agendaLink({ type: 'relance_paiement', titre: `Relancer ${d.number} — ${d.client}`, client: d.client, doc: d.id, jour: tomorrow, heure: '09:00', notes: `Facture ${d.number} de ${eur(d.amount, 2)} à encaisser.` })}
+            />
+          )}
+          </div>
         ))}
       </div>
     </>
@@ -243,6 +264,9 @@ function AcquitterTab({ data, showTechnicien }: { data: AcquitterList | null; sh
 // Onglet « Devis non signés » : devis envoyés au client qui attendent sa signature
 // (les brouillons jamais envoyés n'y sont pas), les plus anciens d'abord.
 function DevisNonSignesTab({ data, showTechnicien }: { data: DevisNonSignesList | null; showTechnicien: boolean }) {
+  const { role, can } = useAccess()
+  const canPlan = role !== 'secretariat' || can('planning')
+  const tomorrow = ymd(addDays(new Date(), 1))
   if (!data) return <Loader className="py-10" />
   if (data.count === 0) return <EmptyState label="Aucun devis en attente de signature" />
   return (
@@ -264,8 +288,9 @@ function DevisNonSignesTab({ data, showTechnicien }: { data: DevisNonSignesList 
       </Card>
       <div className="flex flex-col gap-2">
         {data.items.map((d) => (
-          <Link key={d.id} to={`/devis/${d.id}/modifier`}>
-            <Card className="py-3">
+          <div key={d.id} className="flex items-stretch gap-2">
+          <Link to={`/devis/${d.id}/modifier`} className="min-w-0 flex-1">
+            <Card className="h-full py-3">
               <CardContent className="flex items-start justify-between gap-3 px-3 text-sm">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="truncate font-medium">
@@ -289,6 +314,13 @@ function DevisNonSignesTab({ data, showTechnicien }: { data: DevisNonSignesList 
               </CardContent>
             </Card>
           </Link>
+          {canPlan && (
+            <RelanceButton
+              label="Programmer un rappel"
+              to={agendaLink({ type: 'rappel', titre: `Relancer le devis ${d.number} — ${d.client}`, client: d.client, doc: d.id, jour: tomorrow, heure: '09:00', notes: `Devis ${d.number} de ${eur(d.amount, 2)} en attente de signature.` })}
+            />
+          )}
+          </div>
         ))}
       </div>
     </>

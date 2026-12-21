@@ -80,7 +80,7 @@ const DEMO_SESSIONS: Record<Role, PseSession> = {
     lastName: 'Secrétariat',
     email: null,
     phone: null,
-    permissions: ['documents', 'discount', 'interventions', 'dispatch', 'calls', 'clients'],
+    permissions: ['documents', 'discount', 'interventions', 'dispatch', 'planning', 'calls', 'clients'],
     maxDiscount: 10,
   },
   technicien: {

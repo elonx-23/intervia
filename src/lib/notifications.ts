@@ -2,7 +2,7 @@ import { apiFetch } from '@/lib/api'
 
 export interface PseNotification {
   id: string
-  recipient_role: 'admin' | 'technicien'
+  recipient_role: 'admin' | 'technicien' | 'user'
   recipient_technicien_id: string | null
   type: string
   title: string

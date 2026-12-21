@@ -20,6 +20,7 @@ export const SECTION_TONE = {
   paiements: 'amber',
   techniciens: 'orange',
   clients: 'slate',
+  agenda: 'violet',
 } as const satisfies Record<string, Tone>
 
 export const INTERVENTION_TONE: Record<InterventionStatus, Tone> = {

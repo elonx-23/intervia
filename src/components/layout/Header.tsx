@@ -1,4 +1,4 @@
-import { Bell, Building2, Settings as SettingsIcon, X } from 'lucide-react'
+import { Bell, Building2, CalendarDays, Settings as SettingsIcon, X } from 'lucide-react'
 import * as React from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
@@ -6,13 +6,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { useCurrentTeam } from '@/hooks/useCurrentTeam'
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { isTabRootPath } from '@/lib/navRoots'
 import { cn } from '@/lib/utils'
 
 export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode }) {
   const navigate = useNavigate()
   const { session } = useAuth()
+  const { role, can } = useAccess()
   const { pathname } = useLocation()
   const [scrolled, setScrolled] = React.useState(false)
   // Bandeau masqué en descendant, réaffiché dès qu'on remonte (ou en haut de page).
@@ -63,6 +64,11 @@ export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode 
       className="glass-strong flex items-center gap-0.5 rounded-full p-1"
       style={{ '--elevation-shadow': '0 4px 14px -4px rgba(0,0,0,0.2)' } as React.CSSProperties}
     >
+      {(role !== 'secretariat' || can('planning')) && (
+        <Link to="/agenda" aria-label="Agenda" className="liquid flex size-10 shrink-0 items-center justify-center rounded-full text-foreground">
+          <CalendarDays className="size-5" />
+        </Link>
+      )}
       <Link
         to="/notifications"
         aria-label="Notifications"

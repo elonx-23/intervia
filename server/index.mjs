@@ -28,10 +28,12 @@ import { whatsappRouter } from './routes/whatsapp.mjs'
 import { paymentsRouter } from './routes/payments.mjs'
 import { staffRouter } from './routes/staff.mjs'
 import { auditRouter } from './routes/audit.mjs'
+import { agendaRouter } from './routes/agenda.mjs'
 import { payPublicRouter } from './routes/payPublic.mjs'
 import { restoreSessions } from './whatsappSession.mjs'
 import { telnyxWebhookRouter } from './routes/telnyxWebhooks.mjs'
 import { startCronJobs } from './cron.mjs'
+import { startAgendaReminders } from './agendaReminders.mjs'
 import { rateLimit } from './rateLimit.mjs'
 
 const legacyTeam = migrateLegacyTeam()
@@ -108,6 +110,7 @@ app.use('/api/whatsapp', whatsappRouter)
 app.use('/api/payments', paymentsRouter)
 app.use('/api/staff', staffRouter)
 app.use('/api/audit', auditRouter)
+app.use('/api/agenda', agendaRouter)
 // Lien de paiement PayPal ouvert par le client d'une entreprise (page publique).
 app.use('/payer', payPublicRouter)
 
@@ -179,6 +182,7 @@ app.use((err, req, res, _next) => {
 })
 
 startCronJobs()
+startAgendaReminders()
 // Reprend les WhatsApp déjà reliés (sessions gardées sur le volume).
 restoreSessions()
 

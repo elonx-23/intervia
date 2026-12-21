@@ -59,6 +59,7 @@ const Clients = React.lazy(() => import('@/pages/admin/Clients'))
 const ClientDetail = React.lazy(() => import('@/pages/admin/ClientDetail'))
 const Villes = React.lazy(() => import('@/pages/admin/Villes'))
 const Controles = React.lazy(() => import('@/pages/admin/Controles'))
+const Agenda = React.lazy(() => import('@/pages/Agenda'))
 const TeamAccessSettings = React.lazy(() => import('@/pages/settings/TeamAccessSettings'))
 const TelephonyHub = React.lazy(() => import('@/pages/telephony/TelephonyHub'))
 const Techniciens = React.lazy(() => import('@/pages/admin/Techniciens'))
@@ -82,7 +83,7 @@ function HomeRoute() {
 }
 
 function AppRoutes() {
-  const { isAdmin, can } = useAccess()
+  const { role, isAdmin, can } = useAccess()
 
   return (
     <React.Suspense fallback={<RouteFallback />}>
@@ -132,6 +133,8 @@ function AppRoutes() {
               </>
             )}
             {can('stats') && <Route path="/villes" element={<Villes />} />}
+            {/* Agenda : l'administrateur et les techniciens ; le secrétariat seulement avec l'autorisation « planning ». */}
+            {(role !== 'secretariat' || can('planning')) && <Route path="/agenda" element={<Agenda />} />}
             {can('calls') && (
               <>
                 <Route path="/telephonie" element={<TelephonyHub />} />

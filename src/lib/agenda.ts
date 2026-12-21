@@ -1,0 +1,177 @@
+import { apiFetch } from '@/lib/api'
+import type { Tone } from '@/lib/tones'
+
+// Agenda interne : rendez-vous, interventions et poses programmées, relances de paiement, rappels…
+export type AgendaKind = 'rdv' | 'intervention' | 'pose' | 'relance_paiement' | 'rappel' | 'autre'
+export type AgendaStatus = 'prevu' | 'fait' | 'annule'
+
+export interface AgendaEvent {
+  id: string
+  kind: AgendaKind
+  title: string
+  startsAt: string
+  endsAt: string | null
+  allDay: boolean
+  status: AgendaStatus
+  clientName: string
+  phone: string
+  location: string
+  notes: string
+  technicienId: string | null
+  technicienName: string
+  interventionId: string | null
+  interventionRef: string | null
+  documentId: string | null
+  documentKind: 'devis' | 'facture' | null
+  documentNumber: string | null
+  remindMinutes: number | null
+  remindedAt: string | null
+  createdBy: string | null
+  createdByName: string
+  createdAt: string
+}
+
+export interface AgendaInput {
+  title: string
+  kind: AgendaKind
+  startsAt: string
+  endsAt: string | null
+  allDay: boolean
+  status: AgendaStatus
+  clientName: string
+  phone: string
+  location: string
+  notes: string
+  technicienId: string | null
+  interventionId: string | null
+  documentId: string | null
+  remindMinutes: number | null
+}
+
+export const KINDS: Array<{ value: AgendaKind; label: string; short: string; tone: Tone }> = [
+  { value: 'rdv', label: 'Rendez-vous', short: 'RDV', tone: 'blue' },
+  { value: 'intervention', label: 'Intervention programmée', short: 'Intervention', tone: 'cyan' },
+  { value: 'pose', label: 'Pose programmée', short: 'Pose', tone: 'orange' },
+  { value: 'relance_paiement', label: 'Relance de paiement', short: 'Relance', tone: 'amber' },
+  { value: 'rappel', label: 'Rappel', short: 'Rappel', tone: 'violet' },
+  { value: 'autre', label: 'Autre', short: 'Autre', tone: 'slate' },
+]
+export const kindInfo = (k: AgendaKind) => KINDS.find((x) => x.value === k) ?? KINDS[KINDS.length - 1]
+
+// Avance du rappel : null = aucun rappel.
+export const REMINDERS: Array<{ value: number | null; label: string }> = [
+  { value: null, label: 'Pas de rappel' },
+  { value: 0, label: 'À l’heure prévue' },
+  { value: 5, label: '5 minutes avant' },
+  { value: 15, label: '15 minutes avant' },
+  { value: 30, label: '30 minutes avant' },
+  { value: 60, label: '1 heure avant' },
+  { value: 120, label: '2 heures avant' },
+  { value: 1440, label: '1 jour avant' },
+  { value: 2880, label: '2 jours avant' },
+]
+
+// Lien vers le formulaire d'événement déjà rempli (depuis une fiche, une facture à relancer…).
+export function agendaLink(p: { type?: AgendaKind; titre?: string; client?: string; tel?: string; adresse?: string; notes?: string; fiche?: string; doc?: string; tech?: string; jour?: string; heure?: string }) {
+  const q = new URLSearchParams({ nouveau: '1' })
+  for (const [k, v] of Object.entries(p)) if (v) q.set(k, v)
+  return `/agenda?${q.toString()}`
+}
+
+// ---------- Appels ----------
+export function listAgenda(sessionId: string, from: string, to: string) {
+  return apiFetch<{ events: AgendaEvent[]; canSeeAll: boolean }>(`/api/agenda?from=${from}&to=${to}`, { sessionId })
+}
+export const getAgendaEvent = (sessionId: string, id: string) => apiFetch<AgendaEvent>(`/api/agenda/${id}`, { sessionId })
+export const createAgendaEvent = (sessionId: string, input: AgendaInput) => apiFetch<AgendaEvent>('/api/agenda', { method: 'POST', body: input, sessionId })
+export const updateAgendaEvent = (sessionId: string, id: string, input: Partial<AgendaInput>) =>
+  apiFetch<AgendaEvent>(`/api/agenda/${id}`, { method: 'PATCH', body: input, sessionId })
+export const deleteAgendaEvent = (sessionId: string, id: string) => apiFetch<{ ok: true }>(`/api/agenda/${id}`, { method: 'DELETE', sessionId })
+
+// ---------- Dates (heure locale de l'appareil) ----------
+const pad = (n: number) => String(n).padStart(2, '0')
+export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+export const parseYmd = (s: string) => {
+  const [y, m, d] = s.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+export const addMonths = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth() + n, 1)
+export const sameDay = (a: Date, b: Date) => ymd(a) === ymd(b)
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+// Lundi de la semaine de d.
+export const startOfWeek = (d: Date) => addDays(startOfDay(d), -((d.getDay() + 6) % 7))
+export const startOfMonth = (d: Date) => new Date(d.getFullYear(), d.getMonth(), 1)
+
+// 6 semaines complètes (42 jours) qui couvrent le mois de d, en commençant par un lundi.
+export function monthGrid(d: Date): Date[] {
+  const first = startOfWeek(startOfMonth(d))
+  return Array.from({ length: 42 }, (_, i) => addDays(first, i))
+}
+
+export const timeText = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+export const hhmm = (iso: string) => timeText(iso).replace(':', 'h')
+
+// Bornes locales [début, fin[ d'un événement, en minutes depuis minuit du jour `day` (bornées à 0..1440).
+export function minutesOnDay(e: AgendaEvent, day: Date): { start: number; end: number } | null {
+  const dayStart = startOfDay(day).getTime()
+  const dayEnd = dayStart + 86400000
+  const s = Date.parse(e.startsAt)
+  const en = e.endsAt ? Date.parse(e.endsAt) : s + (e.allDay ? 0 : 3600000)
+  if (s >= dayEnd || Math.max(en, s + 1) <= dayStart) return null
+  return { start: Math.max(0, Math.round((s - dayStart) / 60000)), end: Math.min(1440, Math.round((en - dayStart) / 60000)) }
+}
+
+export function eventsOnDay(events: AgendaEvent[], day: Date): AgendaEvent[] {
+  return events
+    .filter((e) => {
+      if (e.allDay) {
+        const s = startOfDay(new Date(e.startsAt))
+        const en = startOfDay(new Date(e.endsAt ?? e.startsAt))
+        return s.getTime() <= day.getTime() && day.getTime() <= en.getTime()
+      }
+      return minutesOnDay(e, day) !== null
+    })
+    .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startsAt.localeCompare(b.startsAt))
+}
+
+export const dayTitle = (d: Date) => d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).replace(/^./, (c) => c.toUpperCase())
+export const monthTitle = (d: Date) => d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase())
+
+// Heure de l'événement pour une pastille : « 14h30 », « Journée ».
+export const eventTime = (e: AgendaEvent) => (e.allDay ? 'Journée' : hhmm(e.startsAt))
+export const eventRange = (e: AgendaEvent) =>
+  e.allDay ? 'Toute la journée' : e.endsAt ? `${hhmm(e.startsAt)} – ${hhmm(e.endsAt)}` : hhmm(e.startsAt)
+
+// Valeurs d'un formulaire <input type="date"> / <input type="time"> ↔ instant ISO.
+export const toDateInput = (iso: string) => ymd(new Date(iso))
+export const toTimeInput = (iso: string) => timeText(iso)
+export function fromInputs(date: string, time: string): string {
+  const [y, m, d] = date.split('-').map(Number)
+  const [h, mi] = (time || '00:00').split(':').map(Number)
+  return new Date(y, m - 1, d, h, mi).toISOString()
+}
+
+// Répartit des événements qui se chevauchent en colonnes côte à côte (vue Semaine / Jour).
+export function layoutColumns<T extends { start: number; end: number }>(items: T[]): Array<T & { col: number; cols: number }> {
+  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end)
+  const out: Array<T & { col: number; cols: number }> = []
+  let cluster: Array<T & { col: number; cols: number }> = []
+  let clusterEnd = -1
+  const flush = () => {
+    const cols = Math.max(1, ...cluster.map((c) => c.col + 1))
+    for (const c of cluster) c.cols = cols
+    out.push(...cluster)
+    cluster = []
+  }
+  for (const it of sorted) {
+    if (cluster.length && it.start >= clusterEnd) flush()
+    const used = new Set(cluster.filter((c) => c.end > it.start).map((c) => c.col))
+    let col = 0
+    while (used.has(col)) col++
+    cluster.push({ ...it, col, cols: 1 })
+    clusterEnd = Math.max(clusterEnd, it.end)
+  }
+  if (cluster.length) flush()
+  return out
+}

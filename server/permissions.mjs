@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   { key: 'mark_paid', label: 'Marquer une facture payée à la main', hint: 'Espèces, chèque… (un paiement PayPal se marque tout seul)', secretariat: false },
   { key: 'interventions', label: 'Fiches d’intervention', hint: 'Créer et modifier', secretariat: true },
   { key: 'dispatch', label: 'Distribution des fiches', hint: 'Attribuer ou réattribuer à un technicien, envoyer sur WhatsApp', secretariat: true },
+  { key: 'planning', label: 'Agenda de l’entreprise', hint: 'Voir et planifier les rendez-vous, poses et relances de tous', secretariat: true },
   { key: 'calls', label: 'Appels', hint: 'Journal, écoute, résumés, clients à rappeler', secretariat: true },
   { key: 'clients', label: 'Fichier clients', hint: 'Consulter et rechercher', secretariat: true },
   { key: 'stats', label: 'Chiffre d’affaires et statistiques', hint: 'Tableau de bord, statistiques, villes', secretariat: false },

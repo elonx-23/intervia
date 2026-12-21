@@ -14,59 +14,36 @@ function toApi(row) {
   return { ...row, data, url: notificationUrl(row.type, data) }
 }
 
-// Notifications de l'appelant uniquement (admin : celles de l'équipe ;
-// technicien : les siennes).
+// Notifications de l'appelant uniquement : celles de l'équipe pour l'administrateur, les siennes pour un technicien,
+// et pour tous celles qui lui sont adressées personnellement (rappels d'agenda).
 function scope(caller) {
-  return caller.role === 'admin'
-    ? { where: "recipient_role = 'admin' AND team_id = ?", args: [caller.team_id] }
-    : {
-        where: "recipient_role = 'technicien' AND team_id = ? AND recipient_technicien_id = ?",
-        args: [caller.team_id, caller.technicien_id],
-      }
+  const personal = "(recipient_role = 'user' AND recipient_user_id = ?)"
+  if (caller.role === 'admin') return { where: `((recipient_role = 'admin' AND team_id = ?) OR ${personal})`, args: [caller.team_id, caller.user_id] }
+  if (caller.role === 'technicien')
+    return {
+      where: `((recipient_role = 'technicien' AND team_id = ? AND recipient_technicien_id = ?) OR ${personal})`,
+      args: [caller.team_id, caller.technicien_id, caller.user_id],
+    }
+  return { where: personal, args: [caller.user_id] }
 }
 const changed = (caller) => broadcast('notifications_changed', {}, caller.team_id)
 
 notificationsRouter.get('/', (req, res) => {
-  const rows =
-    req.caller.role === 'admin'
-      ? db
-          .prepare("SELECT * FROM notifications WHERE recipient_role = 'admin' AND team_id = ? ORDER BY created_at DESC LIMIT 200")
-          .all(req.caller.team_id)
-      : db
-          .prepare(
-            "SELECT * FROM notifications WHERE recipient_role = 'technicien' AND team_id = ? AND recipient_technicien_id = ? ORDER BY created_at DESC LIMIT 200",
-          )
-          .all(req.caller.team_id, req.caller.technicien_id)
+  const { where, args } = scope(req.caller)
+  const rows = db.prepare(`SELECT * FROM notifications WHERE ${where} ORDER BY created_at DESC LIMIT 200`).all(...args)
   res.json(rows.map(toApi))
 })
 
 notificationsRouter.post('/:id/read', (req, res) => {
-  if (req.caller.role === 'admin') {
-    db.prepare("UPDATE notifications SET read_at=? WHERE id=? AND recipient_role='admin' AND team_id=?").run(
-      now(),
-      req.params.id,
-      req.caller.team_id,
-    )
-  } else {
-    db.prepare(
-      "UPDATE notifications SET read_at=? WHERE id=? AND recipient_role='technicien' AND team_id=? AND recipient_technicien_id=?",
-    ).run(now(), req.params.id, req.caller.team_id, req.caller.technicien_id)
-  }
+  const { where, args } = scope(req.caller)
+  db.prepare(`UPDATE notifications SET read_at = ? WHERE id = ? AND ${where}`).run(now(), req.params.id, ...args)
   changed(req.caller)
   res.json({ ok: true })
 })
 
 notificationsRouter.post('/read-all', (req, res) => {
-  if (req.caller.role === 'admin') {
-    db.prepare("UPDATE notifications SET read_at=? WHERE recipient_role='admin' AND team_id=? AND read_at IS NULL").run(
-      now(),
-      req.caller.team_id,
-    )
-  } else {
-    db.prepare(
-      "UPDATE notifications SET read_at=? WHERE recipient_role='technicien' AND team_id=? AND recipient_technicien_id=? AND read_at IS NULL",
-    ).run(now(), req.caller.team_id, req.caller.technicien_id)
-  }
+  const { where, args } = scope(req.caller)
+  db.prepare(`UPDATE notifications SET read_at = ? WHERE ${where} AND read_at IS NULL`).run(now(), ...args)
   changed(req.caller)
   res.json({ ok: true })
 })
@@ -124,10 +101,11 @@ notificationsRouter.patch('/prefs', (req, res) => {
 notificationsRouter.post('/push-subscription', (req, res) => {
   const { endpoint, p256dh, auth } = req.body ?? {}
   db.prepare(
-    `INSERT INTO push_subscriptions (id, recipient_role, recipient_technicien_id, team_id, endpoint, p256dh, auth, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO push_subscriptions (id, recipient_role, recipient_technicien_id, team_id, user_id, endpoint, p256dh, auth, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,
-       recipient_role=excluded.recipient_role, recipient_technicien_id=excluded.recipient_technicien_id, team_id=excluded.team_id`,
-  ).run(uuid(), req.caller.role, req.caller.technicien_id, req.caller.team_id, endpoint, p256dh, auth, now())
+       recipient_role=excluded.recipient_role, recipient_technicien_id=excluded.recipient_technicien_id, team_id=excluded.team_id,
+       user_id=excluded.user_id`,
+  ).run(uuid(), req.caller.role, req.caller.technicien_id, req.caller.team_id, req.caller.user_id, endpoint, p256dh, auth, now())
   res.json({ ok: true })
 })

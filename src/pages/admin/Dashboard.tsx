@@ -38,6 +38,7 @@ import { Page } from '@/components/layout/Page'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import { broadcastUrgentNotification } from '@/lib/notifications'
+import { UpcomingCard } from '@/components/agenda/UpcomingCard'
 import { getAdminStats, getAdminTimeseries, type AdminStats, type CaPoint } from '@/lib/statistiques'
 import { TONE_ICON } from '@/lib/tones'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
@@ -215,6 +216,8 @@ export default function Dashboard() {
             </Card>
           </Link>
         </div>
+
+        <UpcomingCard />
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
