@@ -27,6 +27,9 @@ export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode 
   // flèche retour. Dérivé de l'URL, jamais d'une prop à faire passer par
   // chaque page : impossible d'en oublier une.
   const isRoot = isTabRootPath(pathname, session?.role === 'admin' || session?.role === 'secretariat')
+  // L'icône agenda seulement là où le bandeau n'a pas de filtres : sur Devis et Factures, ce troisième bouton recouvrait
+  // la recherche. L'agenda reste accessible depuis l'accueil et le bouton « + ».
+  const showAgenda = !toolbar && (role !== 'secretariat' || can('planning'))
 
   // Barre de nav façon iOS : quasi transparente en haut de page, elle prend
   // le flou/la matière "verre" progressivement une fois que le contenu
@@ -64,7 +67,7 @@ export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode 
       className="glass-strong flex items-center gap-0.5 rounded-full p-1"
       style={{ '--elevation-shadow': '0 4px 14px -4px rgba(0,0,0,0.2)' } as React.CSSProperties}
     >
-      {(role !== 'secretariat' || can('planning')) && (
+      {showAgenda && (
         <Link to="/agenda" aria-label="Agenda" className="liquid flex size-10 shrink-0 items-center justify-center rounded-full text-foreground">
           <CalendarDays className="size-5" />
         </Link>
@@ -153,7 +156,7 @@ export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode 
           )}
         </div>
         {/* Place réservée aux boutons flottants (affichés au-dessus, voir plus haut). */}
-        <div className={isRoot ? 'w-[96px] shrink-0' : 'w-11 shrink-0'} aria-hidden="true" />
+        <div className={cn('shrink-0', !isRoot ? 'w-11' : showAgenda ? 'w-[136px]' : 'w-[96px]')} aria-hidden="true" />
       </header>
     </>
   )
