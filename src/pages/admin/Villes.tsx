@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { useAuth } from '@/lib/auth'
+import { departementTitle } from '@/lib/departements'
 import { friendlyError } from '@/lib/errors'
 import { STATUS_LABELS } from '@/lib/interventions'
 import { INTERVENTION_TONE } from '@/lib/tones'
@@ -185,6 +186,18 @@ export default function Villes() {
   const isParis = currentKey === 'paris'
   const effectiveArr: Arr = isParis ? arr : null
   const maxInterventions = Math.max(1, ...cities.map((c) => c.interventions))
+  // Villes regroupées par département, dans l'ordre donné par le serveur (Paris, 95, 94, 93, 92…).
+  const departments = React.useMemo(() => {
+    const groups: Array<{ dept: string | null; cities: VilleRow[]; interventions: number }> = []
+    for (const c of cities) {
+      const last = groups[groups.length - 1]
+      if (last && last.dept === c.dept) {
+        last.cities.push(c)
+        last.interventions += c.interventions
+      } else groups.push({ dept: c.dept, cities: [c], interventions: c.interventions })
+    }
+    return groups
+  }, [cities])
 
   const loadSummary = React.useCallback(async () => {
     if (!session) return
@@ -259,9 +272,23 @@ export default function Villes() {
               {plural(cities.length, 'ville')} · {plural(summary.totals.interventions, 'intervention')} · {eur(summary.totals.ca)} encaissés ·{' '}
               {plural(summary.totals.rapports, 'rapport')}
             </p>
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4" aria-label="Villes">
-              {cities.map((c) => (
-                <CityBubble key={c.key} city={c} max={maxInterventions} onOpen={() => openCity(c.key)} />
+            {/* Rangées par département : Paris (75), puis 95, 94, 93, 92… (d'après le code postal) */}
+            <div className="flex flex-col gap-6" aria-label="Villes">
+              {departments.map((d) => (
+                <section key={d.dept ?? 'inconnu'} className="flex flex-col gap-3" aria-label={departementTitle(d.dept)}>
+                  <div className="flex items-center gap-3">
+                    <h3 className="text-sm font-semibold tracking-tight whitespace-nowrap">{departementTitle(d.dept)}</h3>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {plural(d.cities.length, 'ville')} · {plural(d.interventions, 'intervention')}
+                    </span>
+                    <div className="h-px flex-1 bg-border" aria-hidden="true" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
+                    {d.cities.map((c) => (
+                      <CityBubble key={c.key} city={c} max={maxInterventions} onOpen={() => openCity(c.key)} />
+                    ))}
+                  </div>
+                </section>
               ))}
             </div>
           </>

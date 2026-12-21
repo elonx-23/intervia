@@ -20,6 +20,8 @@ export interface ArrondissementRow extends VilleFigures {
 export interface VilleRow extends VilleFigures {
   key: string
   label: string
+  // Département de la ville d'après son code postal (« 94 »), null si inconnu.
+  dept: string | null
   // Seulement pour Paris : les 20 arrondissements (+ « autres » s'il y en a).
   arrondissements?: ArrondissementRow[]
 }

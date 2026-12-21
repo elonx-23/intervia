@@ -594,20 +594,78 @@ function parisArrondissement(postalCode) {
   return /^750(0[1-9]|1\d|20)$/.test(cp) ? Number(cp.slice(3)) : null
 }
 
-// { key, label, arr } d'une adresse : arr n'existe que pour Paris.
+const cleanCp = (cp) => String(cp ?? '').replace(/\D/g, '')
+
+// Département d'un code postal à 5 chiffres : 94200 → '94', 97400 → '974', 20190 → '2A'.
+function deptOfPostal(postalCode) {
+  const cp = cleanCp(postalCode)
+  if (cp.length !== 5) return null
+  if (cp.startsWith('97') || cp.startsWith('98')) return cp.slice(0, 3)
+  if (cp.startsWith('20')) return Number(cp) <= 20199 ? '2A' : '2B'
+  return cp.slice(0, 2)
+}
+
+// Ordre d'affichage des départements : Paris d'abord, puis la couronne 95 → 94 → 93 → 92 → 91 → 78 → 77,
+// puis les autres départements du plus grand numéro au plus petit, l'outre-mer, et enfin « inconnu ».
+const COURONNE = ['95', '94', '93', '92', '91', '78', '77']
+function deptRank(dept) {
+  if (!dept) return 1000
+  if (dept === '75') return -1
+  const i = COURONNE.indexOf(dept)
+  if (i >= 0) return i
+  if (dept.startsWith('97') || dept.startsWith('98')) return 500
+  const n = dept === '2A' || dept === '2B' ? 20 : Number(dept)
+  return 100 + (99 - n)
+}
+
+// { key, label, arr, dept, cp } d'une adresse : arr n'existe que pour Paris. Le CODE POSTAL prime sur
+// le nom : « Paris » avec le code 94200 n'est pas Paris mais le Val-de-Marne.
 function areaOf(city, postalCode) {
-  const arr = parisArrondissement(postalCode)
-  if (arr) return { key: 'paris', label: 'Paris', arr }
+  const cp = cleanCp(postalCode)
+  const dept = deptOfPostal(cp)
+  const arr = parisArrondissement(cp)
   const name = String(city ?? '').trim()
   const key = cityKey(name)
   // « Paris 11e », « Paris 11 », « Paris 11ème » : l'arrondissement se lit dans le nom.
   const named = /^paris (\d{1,2})( ?(e|er|eme))?$/.exec(key)
-  if (named && Number(named[1]) >= 1 && Number(named[1]) <= 20) return { key: 'paris', label: 'Paris', arr: Number(named[1]) }
-  if (key === 'paris') return { key: 'paris', label: 'Paris', arr: null }
-  if (key) return { key, label: name, arr: null }
-  const cp = String(postalCode ?? '').replace(/\s/g, '')
-  if (cp) return { key: `cp-${cp}`, label: `Code postal ${cp}`, arr: null }
-  return { key: 'inconnue', label: 'Ville non renseignée', arr: null }
+  const namedArr = named && Number(named[1]) >= 1 && Number(named[1]) <= 20 ? Number(named[1]) : null
+  const saysParis = key === 'paris' || namedArr !== null
+  const paris = (a) => ({ key: 'paris', label: 'Paris', arr: a, dept: '75', cp })
+
+  if (arr) return paris(arr)
+  if (dept === '75') return paris(namedArr)
+  if (dept) {
+    // Département connu, hors Paris : la commune vient du nom si ce n'est pas « Paris », sinon du code
+    // postal (la commune est précisée plus loin d'après les autres fiches du même code).
+    if (key && !saysParis) return { key, label: name, arr: null, dept, cp }
+    return { key: `cp-${cp}`, label: `Code postal ${cp}`, arr: null, dept, cp }
+  }
+  if (saysParis) return paris(namedArr)
+  if (key) return { key, label: name, arr: null, dept: null, cp }
+  if (cp.length >= 4) return { key: `cp-${cp}`, label: `Code postal ${cp}`, arr: null, dept: null, cp }
+  return { key: 'inconnue', label: 'Ville non renseignée', arr: null, dept: null, cp }
+}
+
+// Une adresse « Paris, 94200 » dont la commune n'est connue que par son code postal : on lui donne le
+// nom que les autres fiches de ce même code postal portent (Ivry-sur-Seine), s'il y en a.
+function refineCommunes(lists) {
+  const byCp = new Map()
+  const all = lists.flat()
+  for (const r of all) {
+    const a = r.area
+    if (!a.cp || !a.dept || a.dept === '75' || a.key.startsWith('cp-') || a.key === 'inconnue') continue
+    const names = byCp.get(a.cp) ?? new Map()
+    names.set(a.label, (names.get(a.label) ?? 0) + 1)
+    byCp.set(a.cp, names)
+  }
+  for (const r of all) {
+    const a = r.area
+    if (!a.key.startsWith('cp-')) continue
+    const names = byCp.get(a.cp)
+    if (!names) continue
+    const best = [...names.entries()].sort((x, y) => y[1] - x[1])[0][0]
+    r.area = { ...a, key: cityKey(best), label: best }
+  }
 }
 
 // Tout ce qu'il faut pour classer par lieu : fiches reçues, rapports écrits et factures
@@ -646,6 +704,7 @@ function villeRows(teamId, from, to) {
     .all(...args)
     .map((d) => ({ ...d, ttc: totalTTC(d), area: areaOf(d.i_city || d.city, d.i_cp || d.postal_code) }))
 
+  refineCommunes([interventions, rapports, factures])
   return { interventions, rapports, factures }
 }
 
@@ -655,7 +714,7 @@ const DONE_STATUSES = new Set(['terminee', 'validee', 'facturee'])
 function cityEntry(map, area) {
   let c = map.get(area.key)
   if (!c) {
-    c = { ...emptyFigures(), key: area.key, label: area.label, arrs: new Map(), spellings: new Map() }
+    c = { ...emptyFigures(), key: area.key, label: area.label, arrs: new Map(), spellings: new Map(), depts: new Map() }
     map.set(area.key, c)
   }
   return c
@@ -664,6 +723,7 @@ function cityEntry(map, area) {
 function addFigures(map, area, field, n = 1) {
   const c = cityEntry(map, area)
   c[field] += n
+  if (area.dept) c.depts.set(area.dept, (c.depts.get(area.dept) ?? 0) + 1)
   if (area.key === 'paris') {
     const k = area.arr ?? 0
     let a = c.arrs.get(k)
@@ -687,8 +747,7 @@ statsRouter.get('/villes', requireAdmin, (req, res) => {
     if (DONE_STATUSES.has(r.status)) addFigures(cities, r.area, 'terminees')
     // Libellé = l'orthographe la plus fréquente de la ville.
     const c = cities.get(r.area.key)
-    const name = String(r.city ?? '').trim()
-    if (name) c.spellings.set(name, (c.spellings.get(name) ?? 0) + 1)
+    if (!r.area.key.startsWith('cp-') && r.area.key !== 'inconnue') c.spellings.set(r.area.label, (c.spellings.get(r.area.label) ?? 0) + 1)
   }
   for (const r of rapports) addFigures(cities, r.area, 'rapports')
   for (const d of factures) addFigures(cities, d.area, 'ca', d.ttc)
@@ -696,17 +755,28 @@ statsRouter.get('/villes', requireAdmin, (req, res) => {
   const round = (o) => ({ ...o, ca: cents(o.ca) })
   const list = [...cities.values()].map((c) => {
     const label = c.key === 'paris' ? 'Paris' : [...c.spellings.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? c.label
-    const out = { key: c.key, label, ...round(c) }
+    // Département de la ville : le plus fréquent parmi ses adresses.
+    const dept = c.key === 'paris' ? '75' : ([...c.depts.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null)
+    const out = { key: c.key, label, dept, ...round(c) }
     delete out.arrs
     delete out.spellings
+    delete out.depts
     if (c.key === 'paris') {
       out.arrondissements = Array.from({ length: 20 }, (_, i) => ({ arr: i + 1, ...round(c.arrs.get(i + 1) ?? emptyFigures()) }))
       if (c.arrs.has(0)) out.arrondissements.push({ arr: null, ...round(c.arrs.get(0)) })
     }
     return out
   })
-  // Les villes les plus actives d'abord ; « non renseignée » toujours en dernier.
-  list.sort((a, b) => (a.key === 'inconnue') - (b.key === 'inconnue') || b.interventions - a.interventions || b.rapports - a.rapports || a.label.localeCompare(b.label, 'fr'))
+  // Par département (Paris, 95, 94, 93, 92…), les villes les plus actives d'abord dans chacun ;
+  // « non renseignée » toujours en dernier.
+  list.sort(
+    (a, b) =>
+      (a.key === 'inconnue') - (b.key === 'inconnue') ||
+      deptRank(a.dept) - deptRank(b.dept) ||
+      b.interventions - a.interventions ||
+      b.rapports - a.rapports ||
+      a.label.localeCompare(b.label, 'fr'),
+  )
 
   res.json({
     range,
