@@ -1,4 +1,4 @@
-import { CalendarPlus, Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
+import { CalendarDays, CalendarPlus, Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
 import * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -33,7 +33,7 @@ import {
   totalTTC,
   type PseDocument,
 } from '@/lib/documents'
-import { agendaLink } from '@/lib/agenda'
+import { agendaLink, scheduledText } from '@/lib/agenda'
 import { friendlyError } from '@/lib/errors'
 import {
   assignIntervention,
@@ -161,6 +161,8 @@ export default function InterventionDetail() {
   }
 
   const technicianName = technicians.find((t) => t.id === intervention.technicien_id)
+  // Un technicien qui voit toutes les fiches n'agit que sur les siennes.
+  const mine = intervention.technicien_id === session?.technicienId
   const client = [intervention.client_first_name, intervention.client_last_name].filter(Boolean).join(' ')
 
   const copyWhatsApp = async () => {
@@ -212,6 +214,12 @@ export default function InterventionDetail() {
     setError(null)
     try {
       await updateInterventionStatus(session.sessionId, intervention.id, 'en_cours')
+      // Sans « devis et factures », la fiche passe simplement en cours.
+      if (!can('documents')) {
+        await load()
+        setBusy(false)
+        return
+      }
       const existingDevis = documents.find((d) => d.kind === 'devis')
       if (existingDevis) {
         navigate(`/devis/${existingDevis.id}/modifier`)
@@ -297,9 +305,9 @@ export default function InterventionDetail() {
             {isStaff && <span className="text-xs text-muted-foreground">Créée {friendlyDate(intervention.created_at).toLowerCase()}</span>}
           </div>
           {/* Actions : grille qui passe à la ligne — jamais de débordement. */}
-          {isStaff && (
+          {(isStaff || canDispatch || canPlan) && (
             <div className="flex gap-2 *:min-w-0 *:flex-1">
-              {documents.length === 0 && can('documents') && (
+              {isStaff && documents.length === 0 && can('documents') && (
                 <Button variant="outline" size="sm" className="w-full" onClick={createDevisFromIntervention} disabled={creatingDevis}>
                   <FileText className="size-4 text-tone-violet" /> Devis
                 </Button>
@@ -329,6 +337,22 @@ export default function InterventionDetail() {
             </div>
           )}
         </div>
+
+        {intervention.scheduled_at && !['terminee', 'validee', 'facturee'].includes(intervention.status) && (
+          <Link
+            to={`/agenda?evenement=${intervention.scheduled_event_id}`}
+            className="flex items-center gap-3 rounded-2xl bg-primary/5 p-3"
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <CalendarDays className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs text-muted-foreground">Passage prévu</span>
+              <span className="block text-sm font-semibold first-letter:uppercase">{scheduledText(intervention.scheduled_at, Boolean(intervention.scheduled_all_day))}</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          </Link>
+        )}
 
         {canDispatch && <WhatsAppShareStatus intervention={intervention} refreshKey={shareKey} />}
 
@@ -588,7 +612,7 @@ export default function InterventionDetail() {
           </Card>
         )}
 
-        {!isStaff && (
+        {!isStaff && mine && (
           <div className="flex flex-col gap-2">
             {intervention.address && ['assignee', 'acceptee'].includes(intervention.status) && (
               <a href={`https://waze.com/ul?q=${encodeURIComponent(intervention.address)}&navigate=yes`} target="_blank" rel="noreferrer">

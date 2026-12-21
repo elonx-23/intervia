@@ -70,7 +70,7 @@ whatsappRouter.use(requireAuth)
 // délier le WhatsApp de l'entreprise reste réservé à l'administrateur.
 whatsappRouter.use((req, res, next) => {
   if (req.caller.role === 'admin') return next()
-  if (req.caller.role === 'secretariat' && can(req.caller, 'dispatch') && !/^\/session\/(connect|logout)$/.test(req.path)) return next()
+  if (can(req.caller, 'dispatch') && !/^\/session\/(connect|logout)$/.test(req.path)) return next()
   return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
 })
 

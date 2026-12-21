@@ -338,6 +338,11 @@ ensureColumn('push_subscriptions', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('users', 'pending_join_code', 'TEXT')
 // Autorisations d'un compte « secrétariat » (JSON, voir permissions.mjs) ; vide = valeurs par défaut.
 ensureColumn('users', 'permissions', 'TEXT')
+// Options d'un technicien et « secrétariat provisoire », propres à chaque équipe (voir delegation.mjs).
+ensureColumn('team_memberships', 'options', 'TEXT')
+ensureColumn('team_memberships', 'secretariat_since', 'TEXT')
+ensureColumn('team_memberships', 'secretariat_until', 'TEXT')
+ensureColumn('team_memberships', 'secretariat_permissions', 'TEXT')
 ensureColumn('teams', 'contact_email', 'TEXT')
 ensureColumn('teams', 'contact_phone', 'TEXT')
 ensureColumn('teams', 'siret', 'TEXT')

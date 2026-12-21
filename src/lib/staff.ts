@@ -23,13 +23,42 @@ export interface PermissionInfo {
   default: boolean
 }
 
+// Un technicien et les options que l'administrateur lui a activées.
+export interface TechnicianAccess {
+  userId: string
+  technicienId: string
+  firstName: string
+  lastName: string
+  email: string
+  active: boolean
+  lastLoginAt: string | null
+  options: Record<string, boolean>
+  // null : aucun plafond de remise.
+  maxDiscount: number | null
+  // Secrétariat provisoire en cours (until null : sans date de fin).
+  secretariat: { since: string; until: string | null } | null
+  secretariatPermissions: Record<string, boolean>
+  secretariatMaxDiscount: number
+}
+
 export interface StaffOverview {
   members: StaffMember[]
   catalog: PermissionInfo[]
+  technicians: TechnicianAccess[]
+  technicianCatalog: PermissionInfo[]
   defaultMaxDiscount: number
 }
 
 export const getStaff = (sessionId: string) => apiFetch<StaffOverview>('/api/staff', { sessionId })
+
+export const setTechnicianOptions = (sessionId: string, userId: string, permissions: Record<string, boolean | number | null>) =>
+  apiFetch<TechnicianAccess>(`/api/staff/technicians/${userId}/options`, { method: 'PUT', sessionId, body: { permissions } })
+
+export const setTechnicianSecretariat = (sessionId: string, userId: string, input: { until?: string | null; permissions?: Record<string, boolean | number> }) =>
+  apiFetch<TechnicianAccess>(`/api/staff/technicians/${userId}/secretariat`, { method: 'PUT', sessionId, body: input })
+
+export const endTechnicianSecretariat = (sessionId: string, userId: string) =>
+  apiFetch<TechnicianAccess>(`/api/staff/technicians/${userId}/secretariat`, { method: 'DELETE', sessionId })
 
 export const createStaff = (sessionId: string, input: { firstName: string; lastName: string; email: string; password: string }) =>
   apiFetch<StaffMember>('/api/staff', { method: 'POST', sessionId, body: input })

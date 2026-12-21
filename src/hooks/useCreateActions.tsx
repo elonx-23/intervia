@@ -1,4 +1,4 @@
-import { CalendarPlus, ClipboardList, FileText, ReceiptEuro, Sparkles, Wrench } from 'lucide-react'
+import { CalendarPlus, ClipboardList, FileText, QrCode, ReceiptEuro, Sparkles, Wrench } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -38,6 +38,7 @@ export function useCreateActions() {
   const { session } = useAuth()
   const navigate = useNavigate()
   const { isAdmin, isSecretary, can } = useAccess()
+  const canAi = can('ai_devis') && can('documents')
   const [aiOpen, setAiOpen] = React.useState(false)
   const [creating, setCreating] = React.useState(false)
 
@@ -64,22 +65,23 @@ export function useCreateActions() {
   }
 
   const actions: CreateAction[] = [
-    // Admin : devis préparé par l'IA à partir du message d'un technicien.
-    ...(isAdmin || (isSecretary && can('documents')) ? [{ key: 'ia', label: 'Génération automatique', icon: Sparkles, onClick: () => setAiOpen(true), tone: 'violet' as const }] : []),
-    ...(!isSecretary || can('documents')
+    // Devis préparé par l'IA à partir du message d'un technicien.
+    ...(canAi ? [{ key: 'ia', label: 'Génération automatique', icon: Sparkles, onClick: () => setAiOpen(true), tone: 'violet' as const }] : []),
+    ...(can('documents')
       ? [
           { key: 'devis', label: 'Nouveau devis', icon: FileText, onClick: newDevis, tone: 'violet' as const },
           { key: 'facture', label: 'Nouvelle facture', icon: ReceiptEuro, onClick: newFacture, tone: 'green' as const },
         ]
       : []),
-    ...(isSecretary && can('interventions')
+    ...(!isAdmin && can('interventions')
       ? [{ key: 'fiche', label: "Fiche d'intervention", icon: Wrench, onClick: () => navigate('/interventions/nouvelle'), tone: 'blue' as const }]
       : []),
     { key: 'rapport', label: "Rapport d'intervention", icon: ClipboardList, onClick: () => navigate('/rapports/nouveau'), tone: 'blue' },
+    ...(!isAdmin && can('payment_links') ? [{ key: 'paiement', label: 'Lien de paiement', icon: QrCode, onClick: () => navigate('/paiements'), tone: 'green' as const }] : []),
     ...(!isSecretary || can('planning')
       ? [{ key: 'agenda', label: 'Événement agenda', icon: CalendarPlus, onClick: () => navigate('/agenda?nouveau=1'), tone: 'violet' as const }]
       : []),
   ]
 
-  return { actions, aiOpen, setAiOpen, creating, isAdmin: isAdmin || (isSecretary && can('documents')), isStaff: isAdmin || isSecretary }
+  return { actions, aiOpen, setAiOpen, creating, canAi }
 }

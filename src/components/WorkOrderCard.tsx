@@ -1,8 +1,9 @@
-import { ChevronRight } from 'lucide-react'
+import { CalendarDays, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { Card } from '@/components/ui/card'
 import { TradeIcon } from '@/components/TradeIcon'
+import { scheduledText } from '@/lib/agenda'
 import { STATUS_LABELS, type Intervention } from '@/lib/interventions'
 import { INTERVENTION_TONE, type Tone } from '@/lib/tones'
 
@@ -57,6 +58,12 @@ export function WorkOrderCard({ intervention: i }: { intervention: Intervention 
               {STATUS_LABELS[i.status]}
             </span>
           </div>
+          {i.scheduled_at && !['terminee', 'validee', 'facturee'].includes(i.status) && (
+            <p className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-primary">
+              <CalendarDays className="size-3.5 shrink-0" />
+              <span className="truncate">Prévue {scheduledText(i.scheduled_at, Boolean(i.scheduled_all_day))}</span>
+            </p>
+          )}
         </div>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
       </Card>

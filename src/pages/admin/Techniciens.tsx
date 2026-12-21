@@ -1,10 +1,11 @@
-import { Ban, Check, CheckCircle2, Copy, Link2, MessageCircle, MessageSquare, Trash2 } from 'lucide-react'
+import { Ban, Check, CheckCircle2, Copy, KeyRound, Link2, MessageCircle, MessageSquare, Trash2 } from 'lucide-react'
 import * as React from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
+import { TechnicianAccessDialog } from '@/components/settings/TechnicianAccess'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import { getMyTeam, type MyTeam } from '@/lib/teams'
@@ -17,6 +18,7 @@ export default function Techniciens() {
   const [error, setError] = React.useState<string | null>(null)
   const [copied, setCopied] = React.useState(false)
   const [linkCopied, setLinkCopied] = React.useState(false)
+  const [access, setAccess] = React.useState<Technician | null>(null)
 
   const load = React.useCallback(async () => {
     if (!session) return
@@ -157,6 +159,9 @@ export default function Techniciens() {
                 </div>
                 {t.phone && <p className="text-sm text-muted-foreground">{t.phone}</p>}
                 <div className="flex flex-wrap gap-1">
+                  <Button variant="secondary" size="sm" onClick={() => setAccess(t)}>
+                    <KeyRound className="size-4" /> Ses accès
+                  </Button>
                   <Button variant="ghost" size="sm" onClick={() => toggleActive(t)}>
                     {t.active ? <Ban className="size-4" /> : <CheckCircle2 className="size-4" />}
                     {t.active ? 'Mettre en veille' : 'Réactiver'}
@@ -170,6 +175,12 @@ export default function Techniciens() {
           ))}
         </div>
       </div>
+      <TechnicianAccessDialog
+        technicienId={access?.id ?? null}
+        name={access ? `${access.first_name} ${access.last_name}` : ''}
+        open={access !== null}
+        onOpenChange={(open) => !open && setAccess(null)}
+      />
     </Page>
   )
 }

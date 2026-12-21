@@ -96,7 +96,7 @@ teamsRouter.post('/join', joinTeamLimiter, (req, res) => {
 // ici ne révèle les données INTERNES d'une équipe (interventions, clients…),
 // juste son nom : l'utilisateur sait déjà qu'il en est membre.
 teamsRouter.get('/memberships', (req, res) => {
-  if (!req.caller.user_id || req.caller.role !== 'technicien') return res.json([])
+  if (!req.caller.user_id || (req.caller.base_role ?? req.caller.role) !== 'technicien') return res.json([])
 
   const rows = db
     .prepare(
@@ -125,7 +125,7 @@ teamsRouter.get('/memberships', (req, res) => {
 // Bascule vers une équipe déjà rejointe (pas de code à retaper) — le compte
 // doit déjà avoir une adhésion, sinon c'est /join qu'il faut appeler.
 teamsRouter.post('/switch', (req, res) => {
-  if (!req.caller.user_id || req.caller.role !== 'technicien') {
+  if (!req.caller.user_id || (req.caller.base_role ?? req.caller.role) !== 'technicien') {
     return res.status(400).json({ error: 'Fonction réservée aux comptes technicien.' })
   }
   const { teamId } = req.body ?? {}

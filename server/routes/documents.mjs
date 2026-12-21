@@ -23,7 +23,7 @@ import { broadcast } from '../events.mjs'
 import { matchUnlinkedDocuments } from '../documentMatch.mjs'
 import { audit, auditCollapse } from '../audit.mjs'
 import { fixPostal } from '../postalFix.mjs'
-import { can, maxDiscount, requirePermission } from '../permissions.mjs'
+import { can, isStaff, maxDiscount, requirePermission, seesAllDocuments, seesAllFiches } from '../permissions.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { wrapEmail, ctaButton, payButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
 import { paymentLinkForDocument } from '../paymentLinks.mjs'
@@ -162,8 +162,9 @@ function emailHtml({ greeting, intro, ctaLabel, ctaLink, payLabel, payLink, outr
 function canAccess(caller, sessionId, doc) {
   if (doc.team_id !== caller.team_id) return false
   if (caller.role === 'admin') return true
-  // Secrétariat : toute l'équipe, tant que l'administrateur lui laisse « Devis et factures ».
-  if (caller.role === 'secretariat') return can(caller, 'documents')
+  // « Devis et factures » retiré : aucun accès. Secrétariat (ou technicien avec « toute l'équipe ») : tout.
+  if (!can(caller, 'documents')) return false
+  if (seesAllDocuments(caller)) return true
   if (doc.created_by === sessionId) return true
   if (doc.technicien_id && doc.technicien_id === caller.technicien_id) return true
   if (doc.intervention_id) {
@@ -173,8 +174,6 @@ function canAccess(caller, sessionId, doc) {
   return false
 }
 
-// Voit tous les documents de l'équipe : l'administrateur, et le secrétariat s'il en a l'autorisation.
-const teamWide = (caller) => caller.role === 'admin' || (caller.role === 'secretariat' && can(caller, 'documents'))
 
 // Un document a-t-il déjà quitté la maison ? (envoyé au client par e-mail, signé ou payé) : ses montants
 // ne bougent alors plus qu'avec l'autorisation « Modifier les montants d'un document déjà envoyé ».
@@ -183,15 +182,16 @@ function alreadySent(doc) {
   return Boolean(db.prepare("SELECT 1 FROM document_emails WHERE document_id = ? AND status = 'envoye' LIMIT 1").get(doc.id))
 }
 
-// Remise / majoration d'un compte secrétariat : refusée sans l'autorisation, ou au-delà du plafond
-// (en % du montant HT). Un administrateur n'a aucune limite ; un technicien reste comme avant.
+// Remise / majoration : refusée sans l'autorisation, ou au-delà du plafond du compte (en % du montant HT).
+// Un administrateur n'a aucune limite ; un technicien non plus, sauf si un plafond lui a été fixé.
 function discountError(caller, items, discountType, discountValue) {
-  if (caller.role !== 'secretariat' || !Number(discountValue)) return null
+  if (caller.role === 'admin' || !Number(discountValue)) return null
   if (!can(caller, 'discount')) return 'Tu n’as pas l’autorisation d’accorder une remise ou une majoration : demande à l’administrateur.'
   const ht = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0)
   const amount = Math.abs(discountType === 'percent' ? ht * (Number(discountValue) / 100) : Number(discountValue))
   const percent = ht > 0 ? (amount / ht) * 100 : 100
   const max = maxDiscount(caller)
+  if (max === Infinity) return null
   return percent > max + 0.0001
     ? `Remise ou majoration de ${percent.toFixed(0)} % : au-delà de ton plafond (${max} %). À faire valider par l'administrateur.`
     : null
@@ -287,16 +287,16 @@ documentsRouter.post('/:id/sign', (req, res) => {
 
 documentsRouter.use(requireAuth)
 
-// Un compte secrétariat sans « Devis et factures » n'a accès qu'à ce que ses autres autorisations demandent
+// Un compte sans « Devis et factures » n'a accès qu'à ce que ses autres autorisations demandent
 // (fichier clients, documents d'une fiche).
 documentsRouter.use((req, res, next) => {
   const c = req.caller
-  if (c.role !== 'secretariat' || can(c, 'documents')) return next()
+  if (can(c, 'documents')) return next()
   const ok =
     req.path === '/clients' || req.path === '/search-clients'
       ? can(c, 'clients')
       : req.path.startsWith('/by-intervention/')
-        ? can(c, 'interventions')
+        ? c.role === 'secretariat' && can(c, 'interventions')
         : false
   return ok ? next() : res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
 })
@@ -430,7 +430,7 @@ documentsRouter.get('/', (req, res) => {
   // La liste affiche la ville de chaque document : la sienne, sinon celle de sa fiche
   // (la plupart des devis/factures n'ont pas de ville propre mais viennent d'une fiche).
   const rows =
-    teamWide(req.caller)
+    seesAllDocuments(req.caller)
       ? db
           .prepare(
             `SELECT d.*, COALESCE(NULLIF(d.city, ''), i.city) AS list_city FROM documents d
@@ -452,7 +452,7 @@ documentsRouter.get('/', (req, res) => {
 
 documentsRouter.get('/unpaid', (req, res) => {
   const rows =
-    teamWide(req.caller)
+    seesAllDocuments(req.caller)
       ? db
           .prepare(
             "SELECT * FROM documents WHERE kind = 'facture' AND status = 'emise' AND team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC",
@@ -478,13 +478,16 @@ documentsRouter.get('/by-intervention/:interventionId', (req, res) => {
   if (!intervention || intervention.team_id !== req.caller.team_id) {
     return res.status(404).json({ error: 'Intervention introuvable' })
   }
-  if (!(teamWide(req.caller) || (req.caller.role === 'secretariat' && can(req.caller, 'interventions'))) && intervention.technicien_id !== req.caller.technicien_id) {
+  const office = isStaff(req.caller) && (can(req.caller, 'documents') || can(req.caller, 'interventions'))
+  if (!office && !seesAllDocuments(req.caller) && !seesAllFiches(req.caller) && intervention.technicien_id !== req.caller.technicien_id) {
     return res.status(403).json({ error: 'Accès refusé' })
   }
 
+  // Un technicien qui voit toutes les fiches ne voit pour autant que les devis et factures auxquels il a droit.
   const rows = db
     .prepare('SELECT * FROM documents WHERE intervention_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
     .all(req.params.interventionId)
+    .filter((d) => office || canAccess(req.caller, req.sessionId, d))
 
   // Devis/factures faits sans passer par la fiche (un technicien les crée de son côté) : rapprochés
   // d'après le même nom de client et la même adresse. Marqués « auto_matched » pour que l'écran le dise.
@@ -563,7 +566,7 @@ documentsRouter.get('/search-clients', (req, res) => {
   if (!q) return res.json([])
 
   const rows =
-    teamWide(req.caller)
+    seesAllDocuments(req.caller) || can(req.caller, 'clients')
       ? db.prepare('SELECT * FROM documents WHERE team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC').all(req.caller.team_id)
       : db
           .prepare(
@@ -652,7 +655,7 @@ documentsRouter.get('/:id/converted-to', (req, res) => {
 // « Génération automatique » (admin) : brouillon de devis à partir du message
 // d'un technicien — rien n'est enregistré ici, le devis est créé ensuite par
 // la route de création habituelle, une fois relu.
-documentsRouter.post('/ai-draft', requirePermission('documents'), externalActionLimiter, async (req, res) => {
+documentsRouter.post('/ai-draft', requirePermission('documents'), requirePermission('ai_devis'), externalActionLimiter, async (req, res) => {
   try {
     res.json(await draftDevisFromText(req.caller.team_id, req.body?.text, req.body?.catalog))
   } catch (e) {
@@ -760,7 +763,7 @@ documentsRouter.patch('/:id', (req, res) => {
     Number(newVat) !== Number(existing.vat_rate) ||
     newDiscountType !== existing.discount_type ||
     Number(newDiscountValue) !== Number(existing.discount_value)
-  if (req.caller.role === 'secretariat' && moneyChanged) {
+  if (req.caller.role !== 'admin' && moneyChanged) {
     if (alreadySent(existing) && !can(req.caller, 'documents_sent')) {
       return res.status(403).json({
         error: 'Ce document est déjà envoyé : seules les coordonnées du client peuvent être corrigées. Pour changer les montants, demande à l’administrateur.',
@@ -880,7 +883,7 @@ documentsRouter.post('/:id/convert', (req, res) => {
 documentsRouter.post('/:id/pay', (req, res) => {
   // Marquer « payée » à la main (espèces, chèque…) est ce qui permet de faire disparaître de l'argent :
   // réservé à l'administrateur, sauf autorisation expresse donnée à un compte secrétariat.
-  if (req.caller.role === 'secretariat' && !can(req.caller, 'mark_paid')) {
+  if (!can(req.caller, 'mark_paid')) {
     return res.status(403).json({ error: 'Seul l’administrateur peut marquer une facture comme payée. Un paiement PayPal se marque tout seul.' })
   }
   const { paymentMethod, paidAt } = req.body ?? {}
@@ -905,7 +908,7 @@ documentsRouter.post('/:id/pay', (req, res) => {
 // Annule un paiement enregistré par erreur — remet la facture à "emise",
 // efface la date/le moyen de paiement.
 documentsRouter.post('/:id/unpay', (req, res) => {
-  if (req.caller.role === 'secretariat' && !can(req.caller, 'mark_paid')) {
+  if (!can(req.caller, 'mark_paid')) {
     return res.status(403).json({ error: 'Seul l’administrateur peut annuler un paiement.' })
   }
   const existing = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL").get(req.params.id)

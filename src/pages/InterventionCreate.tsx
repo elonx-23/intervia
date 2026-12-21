@@ -11,6 +11,7 @@ import { Page } from '@/components/layout/Page'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import { createIntervention, listTechnicians, type Technician } from '@/lib/interventions'
+import { useAccess } from '@/lib/auth'
 
 export default function InterventionCreate() {
   const { session } = useAuth()
@@ -32,12 +33,14 @@ export default function InterventionCreate() {
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  // Choisir le technicien demande la « distribution » ; sans elle, un technicien crée la fiche pour lui.
+  const mayDispatch = useAccess().can('dispatch')
   React.useEffect(() => {
-    if (!session) return
+    if (!session || !mayDispatch) return
     listTechnicians(session.sessionId)
       .then((list) => setTechnicians(list.filter((t) => t.active)))
       .catch(() => {})
-  }, [session])
+  }, [session, mayDispatch])
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -151,7 +154,7 @@ export default function InterventionCreate() {
               onChange={(e) => setAmount(e.target.value)}
             />
           </div>
-          <div className="flex flex-col gap-2">
+          <div className={mayDispatch ? 'flex flex-col gap-2' : 'hidden'}>
             <Label htmlFor="tech">Technicien</Label>
             <Select
               value={technicienId || '__none__'}

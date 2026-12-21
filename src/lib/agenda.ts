@@ -88,7 +88,29 @@ export const updateAgendaEvent = (sessionId: string, id: string, input: Partial<
   apiFetch<AgendaEvent>(`/api/agenda/${id}`, { method: 'PATCH', body: input, sessionId })
 export const deleteAgendaEvent = (sessionId: string, id: string) => apiFetch<{ ok: true }>(`/api/agenda/${id}`, { method: 'DELETE', sessionId })
 
-// ---------- Dates (heure locale de l'appareil) ----------
+// ---------- Dates (toujours à l'heure de Paris) ----------
+// L'agenda est à l'heure des clients et des techniciens, quel que soit le réglage de l'appareil qui saisit.
+// Une « date murale » est un Date dont les champs (jour, heure…) valent l'heure de Paris : le calcul du calendrier
+// reste celui d'une date ordinaire, et seuls `wall` et `instantFromWall` passent d'une heure à l'autre.
+const PARIS = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+export function wall(instant: string | number | Date): Date {
+  const parts = PARIS.formatToParts(new Date(instant))
+  const get = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value)
+  return new Date(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+}
+export const wallNow = () => wall(Date.now())
+// Heure de Paris → instant réel (deux passes : changement d'heure été / hiver).
+export function instantFromWall(d: Date): Date {
+  const asUtc = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate(), x.getHours(), x.getMinutes())
+  const target = asUtc(d)
+  const offset = (t: number) => asUtc(wall(t)) - t
+  const first = target - offset(target)
+  return new Date(target - offset(first))
+}
+// Jour d'un événement. « Toute la journée » est enregistré à minuit : les 3 heures de marge rattrapent les
+// événements saisis depuis un appareil réglé un peu à l'est de Paris.
+export const eventDay = (e: { startsAt: string; allDay: boolean }) => startOfDay(wall(Date.parse(e.startsAt) + (e.allDay ? 3 * 3600000 : 0)))
+
 const pad = (n: number) => String(n).padStart(2, '0')
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 export const parseYmd = (s: string) => {
@@ -109,15 +131,15 @@ export function monthGrid(d: Date): Date[] {
   return Array.from({ length: 42 }, (_, i) => addDays(first, i))
 }
 
-export const timeText = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+export const timeText = (iso: string) => wall(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
 export const hhmm = (iso: string) => timeText(iso).replace(':', 'h')
 
 // Bornes locales [début, fin[ d'un événement, en minutes depuis minuit du jour `day` (bornées à 0..1440).
 export function minutesOnDay(e: AgendaEvent, day: Date): { start: number; end: number } | null {
   const dayStart = startOfDay(day).getTime()
   const dayEnd = dayStart + 86400000
-  const s = Date.parse(e.startsAt)
-  const en = e.endsAt ? Date.parse(e.endsAt) : s + (e.allDay ? 0 : 3600000)
+  const s = wall(e.startsAt).getTime()
+  const en = e.endsAt ? wall(e.endsAt).getTime() : s + (e.allDay ? 0 : 3600000)
   if (s >= dayEnd || Math.max(en, s + 1) <= dayStart) return null
   return { start: Math.max(0, Math.round((s - dayStart) / 60000)), end: Math.min(1440, Math.round((en - dayStart) / 60000)) }
 }
@@ -126,8 +148,8 @@ export function eventsOnDay(events: AgendaEvent[], day: Date): AgendaEvent[] {
   return events
     .filter((e) => {
       if (e.allDay) {
-        const s = startOfDay(new Date(e.startsAt))
-        const en = startOfDay(new Date(e.endsAt ?? e.startsAt))
+        const s = eventDay(e)
+        const en = e.endsAt ? eventDay({ startsAt: e.endsAt, allDay: true }) : s
         return s.getTime() <= day.getTime() && day.getTime() <= en.getTime()
       }
       return minutesOnDay(e, day) !== null
@@ -144,12 +166,20 @@ export const eventRange = (e: AgendaEvent) =>
   e.allDay ? 'Toute la journée' : e.endsAt ? `${hhmm(e.startsAt)} – ${hhmm(e.endsAt)}` : hhmm(e.startsAt)
 
 // Valeurs d'un formulaire <input type="date"> / <input type="time"> ↔ instant ISO.
-export const toDateInput = (iso: string) => ymd(new Date(iso))
+export const toDateInput = (iso: string) => ymd(wall(iso))
+
+// « aujourd'hui à 14:00 », « demain (dans la journée) », « mar. 29 déc. à 09:30 ».
+export function scheduledText(startsAt: string, allDay: boolean) {
+  const day = eventDay({ startsAt, allDay })
+  const diff = Math.round((day.getTime() - startOfDay(wallNow()).getTime()) / 86400000)
+  const name = diff === 0 ? "aujourd'hui" : diff === 1 ? 'demain' : day.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
+  return allDay ? `${name} (dans la journée)` : `${name} à ${timeText(startsAt)}`
+}
 export const toTimeInput = (iso: string) => timeText(iso)
 export function fromInputs(date: string, time: string): string {
   const [y, m, d] = date.split('-').map(Number)
   const [h, mi] = (time || '00:00').split(':').map(Number)
-  return new Date(y, m - 1, d, h, mi).toISOString()
+  return instantFromWall(new Date(y, m - 1, d, h, mi)).toISOString()
 }
 
 // Répartit des événements qui se chevauchent en colonnes côte à côte (vue Semaine / Jour).

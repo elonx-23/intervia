@@ -332,13 +332,15 @@ type Tab = 'stats' | 'a-acquitter' | 'devis'
 export default function Statistiques() {
   const { session } = useAuth()
   const access = useAccess()
-  // Chiffres de l'entreprise : administrateur, ou secrétariat autorisé. Technicien : ses propres chiffres.
+  // Chiffres de l'entreprise : administrateur, ou compte autorisé. Technicien sans l'option : ses propres chiffres.
   // Secrétariat sans l'autorisation : seulement les deux listes de suivi (factures à acquitter, devis non signés).
-  const mode: 'admin' | 'tech' | 'lists' = access.isAdmin || (access.isSecretary && access.can('stats')) ? 'admin' : access.isSecretary ? 'lists' : 'tech'
+  const mode: 'admin' | 'tech' | 'lists' = access.can('stats') ? 'admin' : access.isSecretary ? 'lists' : 'tech'
+  // Les listes de suivi portent sur les devis et factures.
+  const docs = access.can('documents')
   const isAdmin = mode === 'admin'
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('onglet')
-  const tab: Tab = tabParam === 'devis' ? 'devis' : tabParam === 'a-acquitter' || mode === 'lists' ? 'a-acquitter' : 'stats'
+  const tab: Tab = !docs ? 'stats' : tabParam === 'devis' ? 'devis' : tabParam === 'a-acquitter' || mode === 'lists' ? 'a-acquitter' : 'stats'
   const [from, setFrom] = React.useState(startOfMonth())
   const [to, setTo] = React.useState(today())
   const [adminStats, setAdminStats] = React.useState<AdminStats | null>(null)
@@ -356,8 +358,8 @@ export default function Statistiques() {
       const [stats, series, toPay, unsigned] = await Promise.all([
         mode === 'lists' ? Promise.resolve(null) : isAdmin ? getAdminStats(session.sessionId, from, to) : getTechnicienStats(session.sessionId, from, to),
         mode === 'tech' ? getTechnicienTimeseries(session.sessionId, from, to) : Promise.resolve(null),
-        getAcquitter(session.sessionId),
-        getDevisNonSignes(session.sessionId),
+        docs ? getAcquitter(session.sessionId) : Promise.resolve(null),
+        docs ? getDevisNonSignes(session.sessionId) : Promise.resolve(null),
       ])
       if (mode === 'admin') setAdminStats(stats as AdminStats)
       else if (mode === 'tech') {
@@ -372,7 +374,7 @@ export default function Statistiques() {
       // Une actualisation en direct qui échoue ne remplace pas ce qui est affiché par une erreur.
       if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
     }
-  }, [session, mode, isAdmin, from, to])
+  }, [session, mode, isAdmin, docs, from, to])
 
   React.useEffect(() => {
     load()
@@ -410,8 +412,12 @@ export default function Statistiques() {
           onChange={switchTab}
           options={[
             ...(mode === 'lists' ? [] : [{ value: 'stats' as Tab, label: 'Stats' }]),
-            { value: 'a-acquitter', label: acquitter ? `À acquitter · ${acquitter.count}` : 'À acquitter' },
-            { value: 'devis', label: devisNonSignes ? `Non signés · ${devisNonSignes.count}` : 'Non signés' },
+            ...(docs
+              ? [
+                  { value: 'a-acquitter' as Tab, label: acquitter ? `À acquitter · ${acquitter.count}` : 'À acquitter' },
+                  { value: 'devis' as Tab, label: devisNonSignes ? `Non signés · ${devisNonSignes.count}` : 'Non signés' },
+                ]
+              : []),
           ]}
         />
 

@@ -7,6 +7,7 @@ import {
   CheckCheck,
   ChevronRight,
   FileCheck,
+  KeyRound,
   Loader2,
   MapPin,
   PenLine,
@@ -55,6 +56,7 @@ const KINDS: Record<string, { icon: LucideIcon; tone: Tone; label: string }> = {
   nouvelle_connexion: { icon: ShieldAlert, tone: 'orange', label: 'Sécurité' },
   appels_en_panne: { icon: PhoneOff, tone: 'red', label: 'Appels' },
   rappel_agenda: { icon: CalendarClock, tone: 'violet', label: 'Agenda' },
+  acces: { icon: KeyRound, tone: 'violet', label: 'Accès' },
 }
 export const kindOf = (type: string) => KINDS[type] ?? { icon: Bell, tone: 'slate' as Tone, label: 'Information' }
 

@@ -13,9 +13,10 @@ const parisDay = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 
 
 function whenText(ev) {
   const dayNow = parisDay(new Date().toISOString())
-  const dayEv = parisDay(ev.starts_at)
+  const start = new Date(Date.parse(ev.starts_at) + (ev.all_day ? 3 * 3600000 : 0)).toISOString()
+  const dayEv = parisDay(start)
   const tomorrow = parisDay(new Date(Date.now() + 86400000).toISOString())
-  const day = dayEv === dayNow ? "aujourd'hui" : dayEv === tomorrow ? 'demain' : parisFormat(ev.starts_at, { weekday: 'long', day: 'numeric', month: 'long' })
+  const day = dayEv === dayNow ? "aujourd'hui" : dayEv === tomorrow ? 'demain' : parisFormat(start, { weekday: 'long', day: 'numeric', month: 'long' })
   return ev.all_day ? `${day} (toute la journée)` : `${day} à ${parisFormat(ev.starts_at, { hour: '2-digit', minute: '2-digit' })}`
 }
 

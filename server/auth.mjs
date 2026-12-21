@@ -1,5 +1,6 @@
 import { touchSession } from './deviceSessions.mjs'
 import { db } from './db.mjs'
+import { effectiveAccount } from './delegation.mjs'
 import { permissionState } from './permissions.mjs'
 
 // L'ancien système (access_codes, nom d'utilisateur + code) a été retiré —
@@ -18,7 +19,7 @@ export function getCaller(sessionId) {
     )
     .get(sessionId)
   if (!session) return null
-  return session.active ? session : null
+  return session.active ? effectiveAccount(session) : null
 }
 
 // La suspension d'équipe (abonnement Stripe impayé/résilié, voir
@@ -61,12 +62,11 @@ export function requireAdmin(req, res, next) {
 // routes qui font évoluer le compte (rejoindre/créer une équipe), pour
 // renvoyer une session à jour sans que le client ait à se reconnecter.
 export function sessionPayloadForUser(user, sessionId) {
+  const acting = effectiveAccount(user)
   return {
     sessionId,
     username: user.email,
-    role: user.role,
     teamId: user.team_id,
-    technicienId: user.technicien_id,
     technicienFirstName: null,
     technicienLastName: null,
     label: null,
@@ -75,10 +75,22 @@ export function sessionPayloadForUser(user, sessionId) {
     email: user.email,
     phone: null,
     pendingJoinCode: user.pending_join_code ?? null,
-    // Autorisations du compte (menus affichés ou cachés) et plafond de remise du secrétariat.
-    ...(() => {
-      const p = permissionState(user)
-      return { permissions: p.keys, maxDiscount: p.maxDiscount }
-    })(),
+    ...accessState(acting),
+  }
+}
+
+// Ce que le compte peut faire en ce moment (menus affichés ou cachés) : envoyé à la connexion et revérifié
+// régulièrement, pour qu'un réglage de l'administrateur s'applique sans se reconnecter.
+export function accessState(acting) {
+  const p = permissionState(acting)
+  return {
+    role: acting.role,
+    technicienId: acting.technicien_id ?? null,
+    baseRole: acting.base_role ?? null,
+    secretariatUntil: acting.secretariat_until ?? null,
+    permissions: p.keys,
+    accessLabels: p.labels,
+    maxDiscount: p.maxDiscount,
+    accessVersion: 2,
   }
 }

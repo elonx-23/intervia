@@ -42,7 +42,7 @@ telephonyRouter.use(requireAuth)
 const CALLS_ROUTES = [/^\/status$/, /^\/sync$/, /^\/calls(\/|$)/, /^\/a-rappeler(\/|$)/, /^\/stats$/]
 telephonyRouter.use((req, res, next) => {
   if (req.caller.role === 'admin') return next()
-  if (req.caller.role === 'secretariat' && can(req.caller, 'calls') && CALLS_ROUTES.some((r) => r.test(req.path))) return next()
+  if (can(req.caller, 'calls') && CALLS_ROUTES.some((r) => r.test(req.path))) return next()
   return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
 })
 

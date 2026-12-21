@@ -3,6 +3,7 @@ import * as React from 'react'
 
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
+import { TechnicianAccessDialog, untilText } from '@/components/settings/TechnicianAccess'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -35,7 +36,7 @@ const LEVELS = [
   {
     name: 'Technicien',
     who: 'Tes techniciens',
-    can: 'Leurs propres fiches, devis et factures. Rien d’autre.',
+    can: 'Leurs fiches, leurs devis et leurs factures, plus les options que tu leur actives. Secrétariat possible pour un temps.',
   },
 ]
 
@@ -287,7 +288,55 @@ function Member({ member, overview, onChanged }: { member: StaffMember; overview
   )
 }
 
-// Réglages → Équipe & accès : les niveaux d'accès, les comptes secrétariat et leurs autorisations.
+function Technicians({ overview, onChanged }: { overview: StaffOverview; onChanged: () => void }) {
+  const [openId, setOpenId] = React.useState<string | null>(null)
+  const open = overview.technicians.find((t) => t.technicienId === openId)
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-sm font-semibold">Techniciens</h2>
+      {overview.technicians.length === 0 && <p className="text-sm text-muted-foreground">Aucun technicien avec un compte pour l’instant.</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {overview.technicians.map((t) => (
+          <Card key={t.userId} className={cn('py-4', !t.active && 'opacity-70')}>
+            <CardContent className="flex h-full flex-col gap-3 px-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">
+                    {t.firstName} {t.lastName}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">{t.email}</p>
+                </div>
+                <Badge variant={t.secretariat ? 'violet' : t.active ? 'green' : 'slate'}>{t.secretariat ? 'Secrétariat' : t.active ? 'Technicien' : 'En veille'}</Badge>
+              </div>
+              {t.secretariat && <p className="text-xs text-primary">Au secrétariat {untilText(t.secretariat.until)}.</p>}
+              <div className="flex flex-1 flex-wrap content-start gap-1">
+                {overview.technicianCatalog
+                  .filter((p) => t.options[p.key])
+                  .map((p) => (
+                    <span key={p.key} className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                      {p.label}
+                    </span>
+                  ))}
+              </div>
+              <Button variant="outline" size="sm" onClick={() => setOpenId(t.technicienId)}>
+                <KeyRound className="size-4" /> Gérer ses accès
+              </Button>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <TechnicianAccessDialog
+        technicienId={openId}
+        name={open ? `${open.firstName} ${open.lastName}` : ''}
+        open={openId !== null}
+        onOpenChange={(o) => !o && setOpenId(null)}
+        onChanged={onChanged}
+      />
+    </section>
+  )
+}
+
+// Réglages → Équipe & accès : les niveaux d'accès, les techniciens, les comptes secrétariat et leurs autorisations.
 export default function TeamAccessSettings() {
   const { session } = useAuth()
   const [data, setData] = React.useState<StaffOverview | null>(null)
@@ -327,8 +376,9 @@ export default function TeamAccessSettings() {
             <p className="font-medium">Ce qui protège ton argent et tes interventions</p>
             <ul className="list-disc pl-4 text-muted-foreground">
               <li>Aucune suppression directe : le secrétariat <em>demande</em>, toi seul confirmes.</li>
-              <li>Un devis ou une facture déjà envoyé n’a plus ses montants modifiables sans ton accord.</li>
-              <li>Les paiements à la main (espèces, chèque) te sont réservés ; un paiement PayPal se marque tout seul.</li>
+              <li>Le secrétariat ne change plus les montants d’un devis ou d’une facture déjà envoyé sans ton accord.</li>
+              <li>Le secrétariat ne marque pas un paiement à la main (espèces, chèque) sans ton accord ; un paiement PayPal se marque tout seul.</li>
+              <li>Un technicien peut ces deux choses tant que tu ne les retires pas dans ses accès.</li>
               <li>Chaque action sensible — remise, réattribution d’une fiche, écoute d’un appel, envoi WhatsApp — est écrite dans le journal, avec le nom et l’heure.</li>
               <li>Les réglages, les clés de paiement, les techniciens, les sauvegardes et le journal restent à toi seul.</li>
             </ul>
@@ -340,6 +390,8 @@ export default function TeamAccessSettings() {
 
         {data && (
           <>
+            <Technicians overview={data} onChanged={load} />
+            <h2 className="text-sm font-semibold">Comptes secrétariat</h2>
             <div className="grid gap-4 xl:grid-cols-2">
               {data.members.map((m) => (
                 <Member key={m.id} member={m} overview={data} onChanged={load} />

@@ -112,6 +112,7 @@ function LinkResult({ link, onClose }: { link: PaymentLink; onClose?: () => void
 // dessous, les liens déjà créés et leur état (payé / en attente).
 export default function PaymentLinks() {
   const { session } = useAuth()
+  const isAdmin = session?.role === 'admin'
   const [integrations, setIntegrations] = React.useState<IntegrationsOverview | null>(null)
   const [links, setLinks] = React.useState<PaymentLink[]>([])
   const [amount, setAmount] = React.useState(0)
@@ -177,10 +178,16 @@ export default function PaymentLinks() {
         {integrations && !connected && (
           <Card>
             <CardContent className="flex flex-col gap-2">
-              <p className="text-sm">Pour créer des liens de paiement, relie d'abord ton compte Stripe ou PayPal.</p>
-              <Button asChild className="w-fit">
-                <Link to="/reglages/integrations">Ouvrir Réglages → Intégrations</Link>
-              </Button>
+              {isAdmin ? (
+                <>
+                  <p className="text-sm">Pour créer des liens de paiement, relie d'abord ton compte Stripe ou PayPal.</p>
+                  <Button asChild className="w-fit">
+                    <Link to="/reglages/integrations">Ouvrir Réglages → Intégrations</Link>
+                  </Button>
+                </>
+              ) : (
+                <p className="text-sm">Le paiement en ligne n’est pas encore relié : demande à l’administrateur.</p>
+              )}
             </CardContent>
           </Card>
         )}

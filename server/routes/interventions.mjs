@@ -5,17 +5,11 @@ import { formatFrenchPhone } from '../contactCheck.mjs'
 import { db, now, uuid } from '../db.mjs'
 import { requireAdmin, requireAuth } from '../auth.mjs'
 import { audit, auditCollapse } from '../audit.mjs'
-import { can, isStaff, requirePermission } from '../permissions.mjs'
-import { notifyAdmin } from '../notify.mjs'
+import { can, isStaff, requirePermission, seesAllFiches } from '../permissions.mjs'
+import { assignFiche, assignmentText, scheduleOf } from '../assignment.mjs'
 import { fixPostal } from '../postalFix.mjs'
 import { notifyTechnicien } from '../notify.mjs'
 
-// « Jean Dupont a besoin d'un dépannage en serrurerie au 12 rue des Lilas. »
-function assignmentText(name, trade, address) {
-  const who = String(name ?? '').trim() || 'Un client'
-  const what = trade ? `un dépannage en ${String(trade).toLowerCase()}` : 'un dépannage'
-  return `${who} a besoin d'${what}${address ? ` au ${address}` : ''}.`
-}
 import { broadcast } from '../events.mjs'
 import { matchUnlinkedDocuments } from '../documentMatch.mjs'
 
@@ -46,8 +40,20 @@ function toApi(row) {
   } catch {
     notes = null
   }
-  return { ...row, photos: JSON.parse(row.photos), intake_notes: notes }
+  const s = scheduleOf(row.id)
+  return {
+    ...row,
+    photos: JSON.parse(row.photos),
+    intake_notes: notes,
+    scheduled_at: s?.starts_at ?? null,
+    scheduled_all_day: Boolean(s?.all_day),
+    scheduled_event_id: s?.id ?? null,
+  }
 }
+
+const isMine = (caller, row) => Boolean(caller.technicien_id) && row.technicien_id === caller.technicien_id
+// Agir sur une fiche (photos, état) : la sienne, le bureau, ou un technicien qui voit et modifie toutes les fiches.
+const canWork = (caller, row) => isStaff(caller) || isMine(caller, row) || (seesAllFiches(caller) && can(caller, 'interventions'))
 
 // Classement des fiches (onglets de la liste) :
 //   terminee  : une facture existe au nom du client (rattachée à la fiche, ou
@@ -111,7 +117,7 @@ interventionsRouter.use((req, res, next) => {
 
 interventionsRouter.get('/', (req, res) => {
   const rows =
-    isStaff(req.caller)
+    seesAllFiches(req.caller)
       ? db.prepare('SELECT * FROM interventions WHERE team_id = ? ORDER BY created_at DESC').all(req.caller.team_id)
       : db
           .prepare('SELECT * FROM interventions WHERE team_id = ? AND technicien_id = ? ORDER BY created_at DESC')
@@ -122,7 +128,7 @@ interventionsRouter.get('/', (req, res) => {
 interventionsRouter.get('/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM interventions WHERE id = ?').get(req.params.id)
   if (!row || row.team_id !== req.caller.team_id) return res.status(404).json({ error: 'Intervention introuvable' })
-  if (!isStaff(req.caller) && row.technicien_id !== req.caller.technicien_id) {
+  if (!seesAllFiches(req.caller) && !isMine(req.caller, row)) {
     return res.status(403).json({ error: 'Accès refusé' })
   }
   res.json(toApi(row))
@@ -130,8 +136,10 @@ interventionsRouter.get('/:id', (req, res) => {
 
 interventionsRouter.post('/', requirePermission('interventions'), (req, res) => {
   const b = req.body ?? {}
-  // Attribuer dès la création = distribuer : même autorisation que « attribuer ».
-  if (b.technicienId && !can(req.caller, 'dispatch')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+  // Un technicien qui crée une fiche sans pouvoir distribuer la crée pour lui.
+  if (req.caller.role === 'technicien' && !b.technicienId && !can(req.caller, 'dispatch')) b.technicienId = req.caller.technicien_id
+  // Attribuer à quelqu'un d'autre dès la création = distribuer : même autorisation que « attribuer ».
+  if (b.technicienId && b.technicienId !== req.caller.technicien_id && !can(req.caller, 'dispatch')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
 
   // Sans cette vérification, un admin pouvait assigner directement une
   // intervention (avec notification push) à un technicien d'une AUTRE
@@ -176,7 +184,8 @@ interventionsRouter.post('/', requirePermission('interventions'), (req, res) => 
     assignedAt,
   )
 
-  if (b.technicienId) {
+  // Pas de notification à soi-même pour la fiche qu'on vient de créer.
+  if (b.technicienId && b.technicienId !== req.caller.technicien_id) {
     notifyTechnicien(
       b.technicienId,
       req.caller.team_id,
@@ -203,6 +212,7 @@ interventionsRouter.patch('/:id', requirePermission('interventions'), (req, res)
   if (!existing || existing.team_id !== req.caller.team_id) {
     return res.status(404).json({ error: 'Intervention introuvable' })
   }
+  if (!seesAllFiches(req.caller) && !isMine(req.caller, existing)) return res.status(403).json({ error: 'Accès refusé' })
 
   db.prepare(
     `UPDATE interventions SET client_first_name=?, client_last_name=?, phone=?, address=?, postal_code=?, city=?,
@@ -257,7 +267,7 @@ interventionsRouter.post('/:id/photos', (req, res) => {
   if (!existing || existing.team_id !== req.caller.team_id) {
     return res.status(404).json({ error: 'Intervention introuvable' })
   }
-  if (!isStaff(req.caller) && existing.technicien_id !== req.caller.technicien_id) {
+  if (!canWork(req.caller, existing)) {
     return res.status(403).json({ error: 'Accès refusé' })
   }
 
@@ -292,45 +302,7 @@ interventionsRouter.post('/:id/assign', requirePermission('dispatch'), (req, res
   if (!tech || tech.team_id !== req.caller.team_id) {
     return res.status(400).json({ error: 'Technicien introuvable dans cette équipe' })
   }
-
-  db.prepare(
-    'UPDATE interventions SET technicien_id=?, status=?, assigned_at=?, reminder_count=0 WHERE id=?',
-  ).run(technicienId, 'assignee', now(), req.params.id)
-
-  const updated = db.prepare('SELECT * FROM interventions WHERE id = ?').get(req.params.id)
-  // Qui attribue quoi à qui : tracé, et l'administrateur est prévenu quand une fiche DÉJÀ attribuée change de main
-  // (c'est comme ça qu'une intervention se détourne).
-  const techName = (t) => (t ? `${t.first_name} ${t.last_name}`.trim() : 'personne')
-  const previous = existing.technicien_id && existing.technicien_id !== technicienId ? db.prepare('SELECT * FROM technicians WHERE id = ?').get(existing.technicien_id) : null
-  audit(req, {
-    action: previous ? 'intervention.reassign' : 'intervention.assign',
-    entity: 'intervention',
-    id: existing.id,
-    summary: previous
-      ? `Fiche ${existing.reference} réattribuée de ${techName(previous)} à ${techName(tech)}`
-      : `Fiche ${existing.reference} attribuée à ${techName(tech)}`,
-    details: { from: previous ? techName(previous) : null, to: techName(tech) },
-  })
-  if (previous && req.caller.role !== 'admin') {
-    notifyAdmin(
-      req.caller.team_id,
-      'intervention_reassignee',
-      '🔁 Fiche réattribuée',
-      `${existing.reference} : de ${techName(previous)} à ${techName(tech)}, par ${[req.caller.first_name, req.caller.last_name].filter(Boolean).join(' ') || 'le secrétariat'}.`,
-      { intervention_id: existing.id },
-    )
-  }
-  notifyTechnicien(
-    technicienId,
-    req.caller.team_id,
-    'intervention_assignee',
-    '🔧 Nouvelle intervention pour toi',
-    assignmentText(`${updated.client_first_name ?? ''} ${updated.client_last_name ?? ''}`, updated.intervention_type, updated.address),
-    { intervention_id: updated.id, address: updated.address },
-  )
-
-  broadcast('interventions_changed', {}, req.caller.team_id)
-  res.json(toApi(updated))
+  res.json(toApi(assignFiche(req, existing, tech)))
 })
 
 const STATUSES = ['en_attente', 'assignee', 'acceptee', 'en_cours', 'terminee', 'validee', 'facturee']
@@ -349,11 +321,11 @@ interventionsRouter.post('/:id/status', (req, res) => {
   if (!existing || existing.team_id !== req.caller.team_id) {
     return res.status(404).json({ error: 'Intervention introuvable' })
   }
-  if (!isStaff(req.caller) && existing.technicien_id !== req.caller.technicien_id) {
+  if (!canWork(req.caller, existing)) {
     return res.status(403).json({ error: 'Accès refusé' })
   }
   // Le bureau qui change l'état d'une fiche (terminée, facturée…) à la place du technicien : tracé.
-  if (isStaff(req.caller) && status !== existing.status) {
+  if ((isStaff(req.caller) || !isMine(req.caller, existing)) && status !== existing.status) {
     audit(req, { action: 'intervention.status', entity: 'intervention', id: existing.id, summary: `Fiche ${existing.reference} : ${existing.status} → ${status}` })
   }
 

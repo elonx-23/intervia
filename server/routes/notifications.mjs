@@ -19,10 +19,12 @@ function toApi(row) {
 function scope(caller) {
   const personal = "(recipient_role = 'user' AND recipient_user_id = ?)"
   if (caller.role === 'admin') return { where: `((recipient_role = 'admin' AND team_id = ?) OR ${personal})`, args: [caller.team_id, caller.user_id] }
-  if (caller.role === 'technicien')
+  // Un technicien en secrétariat provisoire continue de recevoir ce qui le concerne comme technicien.
+  const technicienId = caller.technicien_id ?? caller.base_technicien_id
+  if (technicienId)
     return {
       where: `((recipient_role = 'technicien' AND team_id = ? AND recipient_technicien_id = ?) OR ${personal})`,
-      args: [caller.team_id, caller.technicien_id, caller.user_id],
+      args: [caller.team_id, technicienId, caller.user_id],
     }
   return { where: personal, args: [caller.user_id] }
 }
@@ -106,6 +108,6 @@ notificationsRouter.post('/push-subscription', (req, res) => {
      ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth,
        recipient_role=excluded.recipient_role, recipient_technicien_id=excluded.recipient_technicien_id, team_id=excluded.team_id,
        user_id=excluded.user_id`,
-  ).run(uuid(), req.caller.role, req.caller.technicien_id, req.caller.team_id, req.caller.user_id, endpoint, p256dh, auth, now())
+  ).run(uuid(), req.caller.base_role ?? req.caller.role, req.caller.technicien_id ?? req.caller.base_technicien_id ?? null, req.caller.team_id, req.caller.user_id, endpoint, p256dh, auth, now())
   res.json({ ok: true })
 })

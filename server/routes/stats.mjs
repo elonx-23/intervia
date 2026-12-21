@@ -2,7 +2,7 @@ import { Router } from 'express'
 
 import { db } from '../db.mjs'
 import { requireAuth } from '../auth.mjs'
-import { can, isStaff, requirePermission } from '../permissions.mjs'
+import { can, isStaff, requirePermission, seesAllDocuments } from '../permissions.mjs'
 import { canonicalTrade, documentTrades } from '../trade.mjs'
 
 export const statsRouter = Router()
@@ -522,7 +522,7 @@ statsRouter.get('/technicien/timeseries', (req, res) => {
 // Documents du demandeur : toute l'équipe pour l'admin (avec le nom du technicien),
 // seulement les siens pour un technicien. `where` porte sur l'alias « d ».
 function docsOfCaller(caller, kind, where) {
-  if (!isStaff(caller)) return technicienDocs(caller.technicien_id, caller.team_id, kind, `AND ${where}`)
+  if (!isStaff(caller) && !seesAllDocuments(caller)) return technicienDocs(caller.technicien_id, caller.team_id, kind, `AND ${where}`)
   return db
     .prepare(
       `SELECT d.*, TRIM(COALESCE(t.first_name, '') || ' ' || COALESCE(t.last_name, '')) AS technicien_name
@@ -538,7 +538,7 @@ const clientName = (d) => [d.client_first_name, d.client_last_name].filter(Boole
 
 // Factures émises, pas encore payées : les plus en retard d'abord.
 statsRouter.get('/a-acquitter', (req, res) => {
-  if (req.caller.role === 'secretariat' && !can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+  if (!can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
   const today = parisDay(new Date().toISOString())
   const items = docsOfCaller(req.caller, 'facture', "d.status = 'emise'")
     .map((d) => {
@@ -569,7 +569,7 @@ statsRouter.get('/a-acquitter', (req, res) => {
 // Devis montrés au client (envoyés ou expirés) mais pas signés : les plus anciens
 // d'abord. Un brouillon jamais envoyé n'est pas « en attente de signature ».
 statsRouter.get('/devis-non-signes', (req, res) => {
-  if (req.caller.role === 'secretariat' && !can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+  if (!can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
   const today = parisDay(new Date().toISOString())
   const items = docsOfCaller(req.caller, 'devis', "d.status != 'signe' AND d.status != 'brouillon'")
     .map((d) => {

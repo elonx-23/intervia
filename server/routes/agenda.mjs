@@ -4,12 +4,15 @@ import { requireAuth } from '../auth.mjs'
 import { audit } from '../audit.mjs'
 import { db, now, uuid } from '../db.mjs'
 import { broadcast } from '../events.mjs'
-import { can } from '../permissions.mjs'
+import { can, seesAllFiches } from '../permissions.mjs'
+import { VISIT_KINDS, assignFiche, frenchWhen } from '../assignment.mjs'
+import { notifyTechnicien } from '../notify.mjs'
 
 // Agenda interne : rendez-vous, interventions et poses programmées, relances de paiement, rappels… avec un rappel
 // par notification à la personne qui a enregistré l'événement (et au technicien concerné).
-// L'administrateur et le secrétariat (autorisation « planning ») voient et gèrent l'agenda de toute l'équipe ;
+// L'administrateur, et qui a l'autorisation « planning », voient et gèrent l'agenda de toute l'équipe ;
 // un technicien voit ce qui le concerne et ses propres événements.
+// Choisir un technicien le prévient aussitôt ; pour un passage chez le client lié à une fiche, la fiche lui est attribuée.
 db.exec(`
   CREATE TABLE IF NOT EXISTS agenda_events (
     id TEXT PRIMARY KEY,
@@ -47,7 +50,7 @@ const STATUSES = ['prevu', 'fait', 'annule']
 // Avance du rappel, en minutes (0 = à l'heure). null = pas de rappel.
 export const REMINDERS = [0, 5, 15, 30, 60, 120, 1440, 2880]
 
-const teamWide = (caller) => caller.role === 'admin' || (caller.role === 'secretariat' && can(caller, 'planning'))
+const teamWide = (caller) => can(caller, 'planning')
 const fullName = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ').trim() || c.email || ''
 
 // Un compte secrétariat sans « planning » n'a pas d'agenda ; un technicien a le sien.
@@ -146,6 +149,55 @@ agendaRouter.get('/:id', (req, res) => {
   res.json(view(ev, lookups(ev.team_id)))
 })
 
+// ---------- Fiches et technicien ----------
+// La fiche que cet événement attribue à un technicien, ou une erreur si la personne n'en a pas le droit.
+function ficheToAssign(req, values, existing) {
+  if (!values.intervention_id) return {}
+  const fiche = db.prepare('SELECT * FROM interventions WHERE id = ?').get(values.intervention_id)
+  const linkChanged = values.intervention_id !== existing?.intervention_id
+  if (linkChanged && req.caller.role === 'technicien' && !seesAllFiches(req.caller) && fiche.technicien_id !== req.caller.technicien_id) {
+    return { error: 'Cette fiche ne t’est pas attribuée.' }
+  }
+  const visit = VISIT_KINDS.includes(values.kind) && values.status === 'prevu'
+  const newChoice = linkChanged || values.technicien_id !== existing?.technicien_id
+  // Une fiche déjà commencée ou terminée garde son technicien et son état (retour chez le client, SAV).
+  if (!visit || !newChoice || !values.technicien_id || values.technicien_id === fiche.technicien_id || !['en_attente', 'assignee', 'acceptee'].includes(fiche.status)) return {}
+  if (!can(req.caller, 'dispatch')) return { error: 'Tu n’as pas l’autorisation de distribuer les fiches : demande à l’administrateur.' }
+  return { fiche, tech: db.prepare('SELECT * FROM technicians WHERE id = ?').get(values.technicien_id) }
+}
+
+const KIND_NOTICE = { intervention: 'Intervention programmée pour toi', pose: 'Pose programmée pour toi', rdv: 'Rendez-vous programmé pour toi' }
+
+// Prévient le technicien de ce qui change pour lui : ajouté, déplacé, retiré ou annulé. Jamais de ses propres gestes.
+function informTechnician(req, before, after, assigned) {
+  const self = req.caller.technicien_id ?? req.caller.base_technicien_id
+  const upcoming = (e) => Date.parse(e.starts_at) > Date.now() - (e.all_day ? 24 : 6) * 3600000
+  const live = (e) => Boolean(e && e.status === 'prevu' && e.technicien_id && upcoming(e))
+  const send = (technicienId, title, e, url) => {
+    if (technicienId === self) return
+    const body = [e.title, frenchWhen(e.starts_at, e.all_day), e.location].filter(Boolean).join(' · ')
+    notifyTechnicien(technicienId, req.caller.team_id, 'intervention_assignee', title, body, { event_id: e.id, intervention_id: e.intervention_id, address: e.location, url })
+  }
+  if (live(before)) {
+    const cancelled = !after || after.status === 'annule'
+    const removed = after && after.status === 'prevu' && after.technicien_id !== before.technicien_id
+    if (cancelled || removed) send(before.technicien_id, cancelled ? '❌ Programmation annulée' : '↩️ Retiré de ton planning', before, '/')
+  }
+  // Une fiche qu'on vient d'attribuer a déjà sa notification, avec la date.
+  if (!live(after) || assigned) return
+  const url = after.intervention_id ? `/interventions/${after.intervention_id}` : `/agenda?evenement=${after.id}`
+  if (!before || before.status !== 'prevu' || before.technicien_id !== after.technicien_id) send(after.technicien_id, `📅 ${KIND_NOTICE[after.kind] ?? 'Ajouté à ton planning'}`, after, url)
+  else if (before.starts_at !== after.starts_at || before.all_day !== after.all_day) send(after.technicien_id, '📅 Nouvelle date', after, url)
+}
+
+// Après un enregistrement : attribution de la fiche, notification, écrans à jour.
+function applyToTechnician(req, before, after, assignment) {
+  if (assignment.tech) assignFiche(req, assignment.fiche, assignment.tech, { when: frenchWhen(after.starts_at, after.all_day) })
+  informTechnician(req, before, after, Boolean(assignment.tech))
+  // La date affichée sur les fiches change avec l'agenda.
+  if (before?.intervention_id || after?.intervention_id) broadcast('interventions_changed', {}, req.caller.team_id)
+}
+
 // ---------- Écriture ----------
 // Valide et normalise les champs envoyés ; renvoie { error } ou { values }.
 function clean(req, existing = null) {
@@ -170,8 +222,8 @@ function clean(req, existing = null) {
   remind = remind === null ? null : Number(remind)
 
   let technicienId = pick('technicienId', existing?.technicien_id ?? null) || null
-  // Un technicien ne planifie que pour lui.
-  if (req.caller.role === 'technicien') technicienId = req.caller.technicien_id
+  // Sans l'agenda de l'entreprise, un technicien ne planifie que pour lui (et ne reprend pas un événement confié à un autre).
+  if (req.caller.role === 'technicien' && !teamWide(req.caller)) technicienId = existing ? existing.technicien_id : req.caller.technicien_id
   if (technicienId) {
     const t = db.prepare('SELECT team_id FROM technicians WHERE id = ?').get(technicienId)
     if (!t || t.team_id !== req.caller.team_id) return { error: 'Technicien introuvable dans cette équipe.' }
@@ -206,6 +258,8 @@ function clean(req, existing = null) {
 agendaRouter.post('/', (req, res) => {
   const { error, values } = clean(req)
   if (error) return res.status(400).json({ error })
+  const assignment = ficheToAssign(req, values, null)
+  if (assignment.error) return res.status(403).json({ error: assignment.error })
   const id = uuid()
   const remindAt = values.status === 'prevu' ? remindAtFor(values.starts_at, values.all_day, values.remind_minutes) : null
   db.prepare(
@@ -218,6 +272,7 @@ agendaRouter.post('/', (req, res) => {
     req.caller.user_id, fullName(req.caller), now(),
   )
   audit(req, { action: 'agenda.create', entity: 'agenda', id, summary: `Agenda : « ${values.title} » le ${values.starts_at.slice(0, 16).replace('T', ' ')}` })
+  applyToTechnician(req, null, db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(id), assignment)
   broadcast('agenda_changed', {}, req.caller.team_id)
   res.json(view(db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(id), lookups(req.caller.team_id)))
 })
@@ -227,6 +282,8 @@ agendaRouter.patch('/:id', (req, res) => {
   if (!ev || !canTouch(req.caller, ev)) return res.status(404).json({ error: 'Événement introuvable' })
   const { error, values } = clean(req, ev)
   if (error) return res.status(400).json({ error })
+  const assignment = ficheToAssign(req, values, ev)
+  if (assignment.error) return res.status(403).json({ error: assignment.error })
   // Déplacé ou rappel modifié : le rappel est à refaire. Fait / annulé : plus de rappel.
   const timeChanged = values.starts_at !== ev.starts_at || values.all_day !== ev.all_day || values.remind_minutes !== ev.remind_minutes
   const remindAt = values.status === 'prevu' ? remindAtFor(values.starts_at, values.all_day, values.remind_minutes) : null
@@ -239,6 +296,7 @@ agendaRouter.patch('/:id', (req, res) => {
     timeChanged || (ev.status !== 'prevu' && values.status === 'prevu') ? null : ev.reminded_at, now(), ev.id,
   )
   audit(req, { action: 'agenda.update', entity: 'agenda', id: ev.id, summary: `Agenda : « ${values.title} » modifié${ev.status !== values.status ? ` (${values.status})` : ''}` })
+  applyToTechnician(req, ev, db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(ev.id), assignment)
   broadcast('agenda_changed', {}, req.caller.team_id)
   res.json(view(db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(ev.id), lookups(req.caller.team_id)))
 })
@@ -248,6 +306,7 @@ agendaRouter.delete('/:id', (req, res) => {
   if (!ev || !canTouch(req.caller, ev)) return res.status(404).json({ error: 'Événement introuvable' })
   db.prepare('DELETE FROM agenda_events WHERE id = ?').run(ev.id)
   audit(req, { action: 'agenda.delete', entity: 'agenda', id: ev.id, summary: `Agenda : « ${ev.title} » supprimé` })
+  applyToTechnician(req, ev, null, {})
   broadcast('agenda_changed', {}, req.caller.team_id)
   res.json({ ok: true })
 })

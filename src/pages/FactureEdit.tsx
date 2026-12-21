@@ -82,7 +82,7 @@ export default function FactureEdit() {
   const { session } = useAuth()
   const access = useAccess()
   // Un compte secrétariat ne marque pas une facture payée à la main sans l'autorisation de l'administrateur.
-  const canMarkPaid = !access.isSecretary || access.can('mark_paid')
+  const canMarkPaid = access.can('mark_paid')
   const navigate = useNavigate()
   // Facture tout juste créée depuis un devis : le serveur l'a déjà renvoyée
   // complète avec la transformation — affichée sans second échange réseau.

@@ -2,6 +2,9 @@ import { Search, X } from 'lucide-react'
 import * as React from 'react'
 import { Link } from 'react-router-dom'
 
+import { ScheduledForMe } from '@/components/interventions/Scheduled'
+import { SecretariatBanner } from '@/components/interventions/SecretariatBanner'
+import { ToolShortcuts } from '@/components/interventions/ToolShortcuts'
 import { SwipeToDelete, SwipeToDeleteGroup } from '@/components/SwipeToDelete'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -73,7 +76,7 @@ function groupByDay(list: Intervention[]) {
 
 export default function Interventions() {
   const { session } = useAuth()
-  const { isAdmin, can } = useAccess()
+  const { isAdmin, isTechnician, can } = useAccess()
 
   const [interventions, setInterventions] = React.useState<Intervention[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -108,7 +111,7 @@ export default function Interventions() {
       .then(setInterventions)
       .catch(() => {})
   }, [session, isAdmin])
-  useLiveEvents(['interventions_changed', 'documents_changed'], silentRefresh)
+  useLiveEvents(['interventions_changed', 'documents_changed', 'agenda_changed'], silentRefresh)
 
   const removeIntervention = async (i: Intervention) => {
     if (!session) return
@@ -150,8 +153,11 @@ export default function Interventions() {
   ]
 
   return (
-    <Page title="Fiches d'intervention">
+    <Page title={isTechnician ? 'Mes fiches' : "Fiches d'intervention"}>
       <div className="flex flex-col gap-4">
+        <SecretariatBanner />
+        <ToolShortcuts />
+        {isTechnician && interventions && <ScheduledForMe interventions={interventions} />}
         {can('interventions') && (
           <Button asChild size="lg" className="lg:w-fit lg:self-start">
             <Link to="/interventions/nouvelle">+ Nouvelle intervention</Link>

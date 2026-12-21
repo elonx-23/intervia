@@ -1,4 +1,4 @@
-import { ChartColumnBig, FilePen, House, Phone, Plus, ReceiptEuro, Wrench, X } from 'lucide-react'
+import { ChartColumnBig, FilePen, House, Phone, Plus, ReceiptEuro, Settings, Wrench, X } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
@@ -192,28 +192,35 @@ function CreateActions({ open, onClose, actions }: { open: boolean; onClose: () 
 export function BottomNav() {
   const { pathname } = useLocation()
   const safeAreaBottom = useSafeAreaBottom()
-  const { actions, aiOpen, setAiOpen, creating, isAdmin, isStaff } = useCreateActions()
-  const { isSecretary, can } = useAccess()
+  const { actions, aiOpen, setAiOpen, creating, canAi } = useCreateActions()
+  const { isAdmin, isSecretary, can } = useAccess()
   const [createOpen, setCreateOpen] = React.useState(false)
   const fab = useLiquidTouch<HTMLButtonElement>()
-  const left: NavItem[] = isSecretary
+  const fiches: NavItem = { to: '/', label: 'Fiches', icon: Wrench, end: true }
+  const stats: NavItem = { to: '/statistiques', label: 'Stats', icon: ChartColumnBig }
+  const calls: NavItem = { to: '/telephonie', label: 'Appels', icon: Phone }
+  const documents = can('documents')
+  const left: NavItem[] = isAdmin
     ? [
-        { to: '/', label: 'Fiches', icon: Wrench, end: true },
-        ...(can('calls') ? [{ to: '/telephonie', label: 'Appels', icon: Phone } as NavItem] : []),
+        { to: '/', label: 'Accueil', icon: House, end: true },
+        { to: '/interventions', label: 'Fiches', icon: Wrench },
       ]
-    : isAdmin && isStaff
-      ? [
-          { to: '/', label: 'Accueil', icon: House, end: true },
-          { to: '/interventions', label: 'Fiches', icon: Wrench },
-        ]
-      : [
-        { to: '/statistiques', label: 'Stats', icon: ChartColumnBig },
-        { to: '/', label: 'Fiches', icon: Wrench, end: true },
+    : isSecretary
+      ? [fiches, ...(documents && can('calls') ? [calls] : [])]
+      : documents
+        ? [stats, fiches]
+        : [fiches]
+  // Sans « devis et factures », les deux onglets de droite laissent la place à un autre.
+  const right: NavItem[] = documents
+    ? [
+        { to: '/devis', label: 'Devis', icon: FilePen },
+        { to: '/factures', label: 'Factures', icon: ReceiptEuro },
       ]
-  const right: NavItem[] = [
-    { to: '/devis', label: 'Devis', icon: FilePen },
-    { to: '/factures', label: 'Factures', icon: ReceiptEuro },
-  ]
+    : !isSecretary
+      ? [stats]
+      : can('calls')
+        ? [calls]
+        : [{ to: '/reglages', label: 'Réglages', icon: Settings }]
 
   return (
     // CreateActions est rendu HORS des conteneurs ci-dessous, volontairement
@@ -235,7 +242,7 @@ export function BottomNav() {
     // conteneur) reste net au-dessus.
     <>
       <CreateActions open={createOpen} onClose={() => setCreateOpen(false)} actions={actions} />
-      {isAdmin && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
+      {canAi && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
 
       {/* Lueur colorée fixe SOUS la barre (jamais À L'INTÉRIEUR de son
           verre) — c'est le contenu réel derrière un backdrop-filter qui lui

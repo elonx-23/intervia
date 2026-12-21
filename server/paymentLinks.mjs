@@ -195,7 +195,8 @@ export function markLinkPaid(link, { paidAt = null, ref = null, notify = false }
 }
 
 // Liste des liens ; l'état « payé » des plus récents est revérifié chez le prestataire.
-export async function listPaymentLinks(teamId) {
+// `createdBy` : limite aux liens créés par cette personne (un technicien ne voit que les siens).
+export async function listPaymentLinks(teamId, { createdBy = null } = {}) {
   const keys = getIntegrations(teamId)
   const pp = paypalKeys(teamId)
   const pending = db
@@ -217,12 +218,14 @@ export async function listPaymentLinks(teamId) {
       }
     }),
   )
-  return db.prepare('SELECT * FROM payment_links WHERE team_id = ? ORDER BY created_at DESC LIMIT 100').all(teamId)
+  return createdBy
+    ? db.prepare('SELECT * FROM payment_links WHERE team_id = ? AND created_by = ? ORDER BY created_at DESC LIMIT 100').all(teamId, createdBy)
+    : db.prepare('SELECT * FROM payment_links WHERE team_id = ? ORDER BY created_at DESC LIMIT 100').all(teamId)
 }
 
-export function cancelPaymentLink(teamId, id) {
+export function cancelPaymentLink(teamId, id, { createdBy = null } = {}) {
   const link = db.prepare('SELECT * FROM payment_links WHERE id = ? AND team_id = ?').get(id, teamId)
-  if (!link) throw new PaymentError('Lien introuvable.')
+  if (!link || (createdBy && link.created_by !== createdBy)) throw new PaymentError('Lien introuvable.')
   const keys = getIntegrations(teamId)
   if (link.provider === 'stripe' && keys.stripeSecretKey && link.provider_ref && link.status === 'en_attente') {
     new Stripe(keys.stripeSecretKey).paymentLinks.update(link.provider_ref, { active: false }).catch(() => {})

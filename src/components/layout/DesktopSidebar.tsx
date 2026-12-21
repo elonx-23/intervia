@@ -48,21 +48,23 @@ interface SidebarGroup {
   items: SidebarItem[]
 }
 
-// Secrétariat : seulement les rubriques que l'administrateur lui a ouvertes.
-function secretaryGroups(can: (key: string) => boolean): SidebarGroup[] {
+// Secrétariat et technicien : seulement les rubriques que l'administrateur leur a ouvertes.
+function memberGroups(technician: boolean, can: (key: string) => boolean): SidebarGroup[] {
   const activity: SidebarItem[] = []
-  if (can('interventions') || can('dispatch')) activity.push({ to: '/', label: 'Fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] })
+  if (technician || can('interventions') || can('dispatch'))
+    activity.push({ to: '/', label: technician ? 'Mes fiches' : 'Fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] })
   if (can('calls')) activity.push({ to: '/telephonie', label: 'Appels', icon: Phone, tone: SECTION_TONE.appels, also: ['/appels'] })
-  if (can('planning')) activity.push({ to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda })
-  const docs: SidebarItem[] = can('documents')
-    ? [
-        { to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis },
-        { to: '/factures', label: 'Factures', icon: ReceiptEuro, tone: SECTION_TONE.factures },
-      ]
-    : []
+  if (technician || can('planning')) activity.push({ to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda })
+  if (technician) activity.push({ to: '/statistiques', label: 'Statistiques', icon: ChartColumnBig, tone: 'violet' })
+  const docs: SidebarItem[] = []
+  if (can('documents'))
+    docs.push({ to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis }, { to: '/factures', label: 'Factures', icon: ReceiptEuro, tone: SECTION_TONE.factures })
+  if (can('payment_links')) docs.push({ to: '/paiements', label: 'Liens de paiement', icon: QrCode, tone: SECTION_TONE.paiements })
   const manage: SidebarItem[] = []
   if (can('clients')) manage.push({ to: '/clients', label: 'Clients', icon: Users, tone: SECTION_TONE.clients })
-  if (can('documents')) manage.push({ to: '/statistiques', label: 'Suivi', icon: ChartColumnBig, tone: 'violet' })
+  if (can('stats')) manage.push({ to: '/villes', label: 'Villes', icon: MapPin, tone: 'green' })
+  if (!technician && (can('documents') || can('stats')))
+    manage.push({ to: '/statistiques', label: can('stats') ? 'Statistiques' : 'Suivi', icon: ChartColumnBig, tone: 'violet' })
   return [
     ...(activity.length ? [{ label: 'Activité', items: activity }] : []),
     ...(docs.length ? [{ label: 'Documents', items: docs }] : []),
@@ -70,8 +72,7 @@ function secretaryGroups(can: (key: string) => boolean): SidebarGroup[] {
   ]
 }
 
-function groupsFor(access: { isAdmin: boolean; isSecretary: boolean; can: (key: string) => boolean }): SidebarGroup[] {
-  if (access.isSecretary) return secretaryGroups(access.can)
+function groupsFor(access: { isAdmin: boolean; isTechnician: boolean; can: (key: string) => boolean }): SidebarGroup[] {
   const isAdmin = access.isAdmin
   if (isAdmin) {
     return [
@@ -104,23 +105,7 @@ function groupsFor(access: { isAdmin: boolean; isSecretary: boolean; can: (key: 
       },
     ]
   }
-  return [
-    {
-      label: 'Activité',
-      items: [
-        { to: '/', label: 'Mes fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] },
-        { to: '/agenda', label: 'Agenda', icon: CalendarDays, tone: SECTION_TONE.agenda },
-        { to: '/statistiques', label: 'Statistiques', icon: ChartColumnBig, tone: 'violet' },
-      ],
-    },
-    {
-      label: 'Documents',
-      items: [
-        { to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis },
-        { to: '/factures', label: 'Factures', icon: ReceiptEuro, tone: SECTION_TONE.factures },
-      ],
-    },
-  ]
+  return memberGroups(access.isTechnician, access.can)
 }
 
 function isActive(item: SidebarItem, pathname: string) {
@@ -175,7 +160,7 @@ export function DesktopSidebar() {
   const isAdmin = access.isAdmin
   const unread = useUnreadNotifications()
   const currentTeam = useCurrentTeam()
-  const { actions, aiOpen, setAiOpen, creating } = useCreateActions()
+  const { actions, aiOpen, setAiOpen, creating, canAi } = useCreateActions()
   const [logoutOpen, setLogoutOpen] = React.useState(false)
 
   const name = session?.label || [session?.firstName, session?.lastName].filter(Boolean).join(' ') || session?.username || ''
@@ -237,14 +222,14 @@ export function DesktopSidebar() {
         </span>
         <span className="flex min-w-0 flex-1 flex-col leading-tight">
           <span className="truncate text-sm font-medium">{name}</span>
-          <span className="text-xs text-muted-foreground">{isAdmin ? 'Administrateur' : access.isSecretary ? 'Secrétariat' : 'Technicien'}</span>
+          <span className="text-xs text-muted-foreground">{isAdmin ? 'Administrateur' : !access.isSecretary ? 'Technicien' : session?.baseRole === 'technicien' ? 'Technicien · secrétariat' : 'Secrétariat'}</span>
         </span>
         <Button variant="ghost" size="icon" className="size-9 rounded-full" aria-label="Se déconnecter" onClick={() => setLogoutOpen(true)}>
           <LogOut className="size-4" />
         </Button>
       </div>
 
-      {(isAdmin || (access.isSecretary && access.can('documents'))) && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
+      {canAi && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
       <LogoutDialog open={logoutOpen} onOpenChange={setLogoutOpen} />
     </aside>
   )

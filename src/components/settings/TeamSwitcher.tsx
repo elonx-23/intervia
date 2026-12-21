@@ -230,7 +230,9 @@ function TeamSwitcherDropdown() {
 export function TeamSwitcher() {
   const { session } = useAuth()
   if (!session) return null
-  if (session.role === 'admin' || session.role === 'secretariat') return <CurrentCompanyBadge />
-  if (session.role === 'technicien') return <TeamSwitcherDropdown />
+  // Un technicien passé au secrétariat garde ses équipes : c'est son compte qui compte, pas son rôle du moment.
+  const role = session.baseRole ?? session.role
+  if (role === 'admin' || role === 'secretariat') return <CurrentCompanyBadge />
+  if (role === 'technicien') return <TeamSwitcherDropdown />
   return null
 }

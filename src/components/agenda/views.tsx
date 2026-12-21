@@ -7,6 +7,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   addDays,
+  eventDay,
+  wallNow,
   dayTitle,
   eventRange,
   eventTime,
@@ -31,9 +33,9 @@ const struck = (e: AgendaEvent) => (isDone(e) || isCancelled(e) ? 'line-through 
 
 // Une minute d'avance suffit pour la ligne « maintenant ».
 function useNow() {
-  const [now, setNow] = React.useState(() => new Date())
+  const [now, setNow] = React.useState(() => wallNow())
   React.useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60000)
+    const t = setInterval(() => setNow(wallNow()), 60000)
     return () => clearInterval(t)
   }, [])
   return now
@@ -145,7 +147,7 @@ export function MonthView({
   onOpen: (e: AgendaEvent) => void
 }) {
   const days = React.useMemo(() => monthGrid(month), [month])
-  const today = startOfDay(new Date())
+  const today = startOfDay(wallNow())
   return (
     <div className="overflow-hidden rounded-2xl border border-border/70 bg-card">
       <div className="grid grid-cols-7 border-b border-border/70 bg-secondary/40 text-center text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -268,7 +270,7 @@ export function TimeGrid({
   React.useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const target = showsToday ? Math.max(fromH, new Date().getHours() - 1) : Math.max(fromH, 8)
+    const target = showsToday ? Math.max(fromH, wallNow().getHours() - 1) : Math.max(fromH, 8)
     el.scrollTop = (target - fromH) * HOUR_PX
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstDayKey, days.length])
@@ -399,13 +401,13 @@ export function ListView({
   const groups = React.useMemo(() => {
     const map = new Map<string, AgendaEvent[]>()
     for (const e of [...events].sort((a, b) => a.startsAt.localeCompare(b.startsAt))) {
-      const key = ymd(new Date(e.startsAt))
+      const key = ymd(eventDay(e))
       map.set(key, [...(map.get(key) ?? []), e])
     }
     return [...map.entries()]
   }, [events])
-  const todayKey = ymd(new Date())
-  const tomorrowKey = ymd(addDays(new Date(), 1))
+  const todayKey = ymd(wallNow())
+  const tomorrowKey = ymd(addDays(wallNow(), 1))
 
   if (groups.length === 0)
     return (

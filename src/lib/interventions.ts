@@ -51,6 +51,10 @@ export interface Intervention {
   started_at: string | null
   completed_at: string | null
   validated_at: string | null
+  // Prochain passage prévu dans l'agenda pour cette fiche.
+  scheduled_at?: string | null
+  scheduled_all_day?: boolean
+  scheduled_event_id?: string | null
 }
 
 export interface Technician {

@@ -1,6 +1,8 @@
 import { Router } from 'express'
 
-import { requireAdmin, requireAuth } from '../auth.mjs'
+import { requireAuth } from '../auth.mjs'
+import { audit } from '../audit.mjs'
+import { can } from '../permissions.mjs'
 import {
   PaymentError,
   cancelPaymentLink,
@@ -14,8 +16,19 @@ import {
 } from '../paymentLinks.mjs'
 
 // Réglages → Intégrations (clés de paiement) et page « Lien de paiement ».
+// Les clés restent à l'administrateur seul. Un compte à qui il a ouvert « Liens de paiement » peut créer des liens,
+// voir et annuler LES SIENS, et savoir quel prestataire est relié (sans rien de la clé).
 export const paymentsRouter = Router()
-paymentsRouter.use(requireAuth, requireAdmin)
+paymentsRouter.use(requireAuth)
+paymentsRouter.use((req, res, next) => {
+  if (req.caller.role === 'admin') return next()
+  const allowed = /^\/links(\/|$)/.test(req.path) || (req.method === 'GET' && req.path === '/integrations')
+  if (allowed && can(req.caller, 'payment_links')) return next()
+  return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+})
+
+// Pour un compte autre que l'administrateur : seulement ses propres liens.
+const ownerOf = (req) => (req.caller.role === 'admin' ? null : req.caller.user_id)
 
 function fail(res, e) {
   if (e instanceof PaymentError) return res.status(400).json({ error: e.message })
@@ -31,7 +44,11 @@ const wrap = (fn) => async (req, res) => {
   }
 }
 
-paymentsRouter.get('/integrations', (req, res) => res.json(integrationsOverview(req.caller.team_id)))
+paymentsRouter.get('/integrations', (req, res) => {
+  const o = integrationsOverview(req.caller.team_id)
+  if (req.caller.role === 'admin') return res.json(o)
+  res.json({ stripe: { ...o.stripe, key: null }, paypal: { ...o.paypal, clientId: null }, defaultProvider: o.defaultProvider })
+})
 
 paymentsRouter.put(
   '/integrations/stripe',
@@ -64,7 +81,7 @@ paymentsRouter.put(
 
 paymentsRouter.get(
   '/links',
-  wrap(async (req, res) => res.json(await listPaymentLinks(req.caller.team_id))),
+  wrap(async (req, res) => res.json(await listPaymentLinks(req.caller.team_id, { createdBy: ownerOf(req) }))),
 )
 
 // Adresse de l'app telle que l'admin l'utilise (ex. https://app.intervia.info) :
@@ -78,15 +95,17 @@ const baseUrlOf = (req) => {
 
 paymentsRouter.post(
   '/links',
-  wrap(async (req, res) =>
-    res.json(await createPaymentLink(req.caller.team_id, req.caller.user_id, req.body ?? {}, { baseUrl: baseUrlOf(req) })),
-  ),
+  wrap(async (req, res) => {
+    const link = await createPaymentLink(req.caller.team_id, req.caller.user_id, req.body ?? {}, { baseUrl: baseUrlOf(req) })
+    if (req.caller.role !== 'admin') audit(req, { action: 'payment.link', entity: 'payment_link', id: link.id, summary: `Lien de paiement de ${link.amount} € créé : ${link.description}` })
+    res.json(link)
+  }),
 )
 
 paymentsRouter.post(
   '/links/:id/cancel',
   wrap(async (req, res) => {
-    cancelPaymentLink(req.caller.team_id, req.params.id)
+    cancelPaymentLink(req.caller.team_id, req.params.id, { createdBy: ownerOf(req) })
     res.json({ ok: true })
   }),
 )

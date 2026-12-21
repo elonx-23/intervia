@@ -15,6 +15,7 @@ import {
   KINDS,
   addDays,
   addMonths,
+  eventDay,
   getAgendaEvent,
   listAgenda,
   monthGrid,
@@ -22,8 +23,8 @@ import {
   startOfDay,
   startOfMonth,
   startOfWeek,
-  toDateInput,
   updateAgendaEvent,
+  wallNow,
   ymd,
   type AgendaEvent,
   type AgendaKind,
@@ -67,12 +68,12 @@ function heading(view: View, cursor: Date) {
 // Chaque événement envoie un rappel par notification à la personne qui l'a enregistré (et au technicien concerné).
 export default function Agenda() {
   const { session } = useAuth()
-  const { isAdmin, isSecretary, can } = useAccess()
+  const { can } = useAccess()
   const isDesktop = useIsDesktop()
   const [params, setParams] = useSearchParams()
   const [view, setView] = React.useState<View>('mois')
-  const [cursor, setCursor] = React.useState(() => startOfDay(new Date()))
-  const [selected, setSelected] = React.useState(() => startOfDay(new Date()))
+  const [cursor, setCursor] = React.useState(() => startOfDay(wallNow()))
+  const [selected, setSelected] = React.useState(() => startOfDay(wallNow()))
   const [events, setEvents] = React.useState<AgendaEvent[] | null>(null)
   const [canSeeAll, setCanSeeAll] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -84,13 +85,15 @@ export default function Agenda() {
 
   const range = React.useMemo(() => rangeFor(view, cursor), [view, cursor])
 
-  // Qui peut choisir un technicien : l'administrateur, et le secrétariat qui distribue les fiches.
+  // Qui peut choisir un technicien : qui distribue les fiches. Un booléen dans les dépendances, jamais `can` :
+  // c'est une fonction neuve à chaque affichage, l'effet tournait en boucle.
+  const mayDispatch = can('dispatch')
   React.useEffect(() => {
-    if (!session || !(isAdmin || (isSecretary && can('dispatch')))) return
+    if (!session || !mayDispatch) return
     listTechnicians(session.sessionId)
       .then((list) => setTechs(list.filter((t) => t.active).map((t) => ({ id: t.id, name: `${t.first_name} ${t.last_name}`.trim() }))))
       .catch(() => setTechs(null))
-  }, [session, isAdmin, isSecretary, can])
+  }, [session, mayDispatch])
 
   const load = React.useCallback(() => {
     if (!session) return
@@ -124,7 +127,7 @@ export default function Agenda() {
     if (open) {
       getAgendaEvent(session.sessionId, open)
         .then((e) => {
-          const d = startOfDay(new Date(e.startsAt))
+          const d = eventDay(e)
           setCursor(d)
           setSelected(d)
           setDialog({ event: e })
@@ -162,12 +165,13 @@ export default function Agenda() {
     if (view === 'jour') setSelected(next)
   }
   const goToday = () => {
-    const t = startOfDay(new Date())
+    const t = startOfDay(wallNow())
     setCursor(t)
     setSelected(t)
   }
   const create = (day: Date, minutes?: number) => {
-    const prefill: EventPrefill = { date: toDateInput(day.toISOString()) }
+    // `day` vient de la grille : c'est déjà un jour de Paris.
+    const prefill: EventPrefill = { date: ymd(day) }
     if (minutes !== undefined) prefill.start = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
     setDialog({ event: null, prefill })
   }
@@ -300,7 +304,7 @@ export default function Agenda() {
         onChanged={({ saved }) => {
           // On se place sur le jour de l'événement enregistré pour le voir tout de suite.
           if (saved) {
-            const d = startOfDay(new Date(saved.startsAt))
+            const d = eventDay(saved)
             if (view === 'mois') setSelected(d)
           }
           load()

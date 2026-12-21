@@ -1,11 +1,11 @@
 import { Router } from 'express'
 
 import { db, logLoginAttempt, now, uuid } from '../db.mjs'
-import { getCaller, requireAdmin, requireAuth, sessionPayloadForUser } from '../auth.mjs'
+import { accessState, getCaller, requireAdmin, requireAuth, sessionPayloadForUser } from '../auth.mjs'
+import { effectiveAccount } from '../delegation.mjs'
 import { hashPassword, passwordError, verifyPassword } from '../password.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { clientIp, listDevices, recordNewSession, revokeDevices } from '../deviceSessions.mjs'
-import { permissionState } from '../permissions.mjs'
 
 export const authRouter = Router()
 
@@ -115,8 +115,7 @@ authRouter.get('/session/active', (req, res) => {
   }
   // Rôle et autorisations à jour : un changement fait par l'administrateur se voit sans se reconnecter.
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(caller.user_id)
-  const p = permissionState(user)
-  res.json({ active: true, teamSuspended, role: user.role, permissions: p.keys, maxDiscount: p.maxDiscount })
+  res.json({ active: true, teamSuspended, ...accessState(effectiveAccount(user)) })
 })
 
 authRouter.get('/me', requireAuth, (req, res) => {
@@ -134,12 +133,14 @@ authRouter.patch('/me', requireAuth, (req, res) => {
     lastName ?? null,
     req.caller.user_id,
   )
-  if (req.caller.role === 'technicien' && req.caller.technicien_id) {
+  // Sa fiche technicien suit son nom et son téléphone, même pendant un secrétariat provisoire.
+  const technicienId = req.caller.technicien_id ?? req.caller.base_technicien_id
+  if ((req.caller.base_role ?? req.caller.role) === 'technicien' && technicienId) {
     db.prepare('UPDATE technicians SET first_name = ?, last_name = ?, phone = ? WHERE id = ?').run(
       firstName ?? '',
       lastName ?? '',
       phone ?? null,
-      req.caller.technicien_id,
+      technicienId,
     )
   }
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.caller.user_id)

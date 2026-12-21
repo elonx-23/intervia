@@ -84,6 +84,7 @@ function HomeRoute() {
 
 function AppRoutes() {
   const { role, isAdmin, can } = useAccess()
+  const documents = can('documents')
 
   return (
     <React.Suspense fallback={<RouteFallback />}>
@@ -106,12 +107,8 @@ function AppRoutes() {
           <Route element={<AppLayout />}>
             <Route path="/" element={<HomeRoute />} />
             <Route path="/interventions/:id" element={<InterventionDetail />} />
-            <Route path="/devis" element={<DevisList />} />
-            <Route path="/factures" element={<FacturesList />} />
             <Route path="/statistiques" element={<Statistiques />} />
             <Route path="/notifications" element={<Notifications />} />
-            <Route path="/devis/:id/modifier" element={<DevisEdit />} />
-            <Route path="/factures/:id/modifier" element={<FactureEdit />} />
             <Route path="/rapports/nouveau" element={<RapportCreate />} />
             <Route path="/rapports/:id" element={<RapportEdit />} />
 
@@ -124,6 +121,15 @@ function AppRoutes() {
             <Route path="/reglages/abonnement" element={<SubscriptionSettings />} />
 
             {/* Le secrétariat n'ouvre que ce que l'administrateur lui a autorisé ; tout le reste est à l'administrateur seul. */}
+            {documents && (
+              <>
+                <Route path="/devis" element={<DevisList />} />
+                <Route path="/factures" element={<FacturesList />} />
+                <Route path="/devis/:id/modifier" element={<DevisEdit />} />
+                <Route path="/factures/:id/modifier" element={<FactureEdit />} />
+              </>
+            )}
+            {can('payment_links') && <Route path="/paiements" element={<PaymentLinks />} />}
             {(can('interventions') || can('dispatch')) && <Route path="/interventions" element={<Interventions />} />}
             {can('interventions') && <Route path="/interventions/nouvelle" element={<InterventionCreate />} />}
             {can('clients') && (
@@ -153,7 +159,6 @@ function AppRoutes() {
                 <Route path="/reglages/region" element={<RegionSettings />} />
                 <Route path="/reglages/whatsapp" element={<WhatsAppSettings />} />
                 <Route path="/reglages/integrations" element={<IntegrationsSettings />} />
-                <Route path="/paiements" element={<PaymentLinks />} />
                 <Route path="/reglages/securite" element={<SecuritySettings />} />
                 <Route path="/reglages/sauvegardes" element={<BackupSettings />} />
               </>

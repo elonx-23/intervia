@@ -12,22 +12,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { KIND_ICON, SOFT_BG } from '@/components/agenda/kinds'
-import { useAuth } from '@/lib/auth'
+import { placeName } from '@/components/WorkOrderCard'
+import { useAccess, useAuth } from '@/lib/auth'
 import {
   KINDS,
   REMINDERS,
   createAgendaEvent,
   deleteAgendaEvent,
+  eventDay,
   fromInputs,
   toDateInput,
   toTimeInput,
   updateAgendaEvent,
+  wallNow,
+  ymd,
   type AgendaEvent,
   type AgendaInput,
   type AgendaKind,
   type AgendaStatus,
 } from '@/lib/agenda'
 import { friendlyError } from '@/lib/errors'
+import { listInterventions, type Intervention } from '@/lib/interventions'
 import { cn } from '@/lib/utils'
 
 // Ce qu'on peut préremplir en ouvrant le formulaire (depuis une fiche, une facture à relancer, un jour du calendrier…).
@@ -76,7 +81,7 @@ function initial(event: AgendaEvent | null, prefill: EventPrefill | undefined, t
     return {
       title: event.title,
       kind: event.kind,
-      date: toDateInput(event.startsAt),
+      date: event.allDay ? ymd(eventDay(event)) : toDateInput(event.startsAt),
       start: event.allDay ? '09:00' : toTimeInput(event.startsAt),
       end: event.allDay || !event.endsAt ? '10:00' : toTimeInput(event.endsAt),
       allDay: event.allDay,
@@ -112,6 +117,12 @@ function initial(event: AgendaEvent | null, prefill: EventPrefill | undefined, t
   }
 }
 
+// Un passage chez le client : on peut y rattacher une fiche, et elle est attribuée au technicien choisi.
+const VISIT_KINDS: AgendaKind[] = ['intervention', 'pose', 'rdv']
+const CLOSED = ['terminee', 'validee', 'facturee']
+const clientOf = (f: Intervention) => [f.client_first_name, f.client_last_name].filter(Boolean).join(' ')
+const titleOf = (f: Intervention) => [f.intervention_type, clientOf(f)].filter(Boolean).join(' — ')
+
 const PLACEHOLDER: Record<AgendaKind, string> = {
   rdv: 'Ex. RDV chez M. Dupont',
   intervention: 'Ex. Remplacement serrure — Mme Martin',
@@ -138,7 +149,18 @@ export function EventDialog({
   onChanged: (change: { saved?: AgendaEvent; deletedId?: string }) => void
 }) {
   const { session } = useAuth()
-  const today = React.useMemo(() => toDateInput(new Date().toISOString()), [])
+  const { role, can } = useAccess()
+  const canPick = role === 'technicien' || can('interventions') || can('dispatch')
+  // Sans « distribution », un technicien ne rattache que ses propres fiches.
+  const ownOnly = role === 'technicien' && !can('dispatch')
+  const [fiches, setFiches] = React.useState<Intervention[] | null>(null)
+  React.useEffect(() => {
+    if (!open || !canPick || !session) return
+    listInterventions(session.sessionId)
+      .then(setFiches)
+      .catch(() => setFiches([]))
+  }, [open, canPick, session])
+  const today = React.useMemo(() => ymd(wallNow()), [])
   const [d, setD] = React.useState<Draft>(() => initial(event, prefill, today))
   const [busy, setBusy] = React.useState(false)
   const [confirmDelete, setConfirmDelete] = React.useState(false)
@@ -154,6 +176,26 @@ export function EventDialog({
   }, [open, event?.id])
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setD((cur) => ({ ...cur, [key]: value }))
+
+  const choices = (fiches ?? []).filter((f) => f.id === d.interventionId || (!CLOSED.includes(f.status) && (!ownOnly || f.technicien_id === session?.technicienId)))
+  // Choisir une fiche remplit le client, le téléphone, l'adresse et le technicien.
+  const pickFiche = (id: string) => {
+    const f = fiches?.find((x) => x.id === id)
+    setD((cur) => {
+      if (!f) return { ...cur, interventionId: null }
+      const before = fiches?.find((x) => x.id === cur.interventionId)
+      const ownTitle = cur.title.trim() !== '' && (!before || cur.title !== titleOf(before))
+      return {
+        ...cur,
+        interventionId: f.id,
+        title: ownTitle ? cur.title : titleOf(f),
+        clientName: clientOf(f) || cur.clientName,
+        phone: f.phone ?? cur.phone,
+        location: [f.address, [f.postal_code, f.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || cur.location,
+        technicienId: f.technicien_id ?? cur.technicienId,
+      }
+    })
+  }
 
   // Changer l'heure de début déplace la fin du même écart (comme dans un agenda classique).
   const changeStart = (start: string) => {
@@ -247,6 +289,35 @@ export function EventDialog({
               )
             })}
           </div>
+
+          {canPick && VISIT_KINDS.includes(d.kind) && (choices.length > 0 || d.interventionId) && (
+            <div className="flex flex-col gap-1.5">
+              <Label>Fiche concernée</Label>
+              <Select value={d.interventionId ?? NONE} onValueChange={(v) => pickFiche(v)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Aucune fiche</SelectItem>
+                  {choices.map((f) => (
+                    <SelectItem key={f.id} value={f.id}>
+                      {[f.reference, placeName(f), clientOf(f)].filter(Boolean).join(' · ')}
+                    </SelectItem>
+                  ))}
+                  {d.interventionId && !choices.some((f) => f.id === d.interventionId) && <SelectItem value={d.interventionId}>Fiche {event?.interventionRef ?? ''}</SelectItem>}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {!d.interventionId
+                  ? 'Choisis la fiche : le client et l’adresse se remplissent tout seuls.'
+                  : technicians && d.technicienId === NONE
+                    ? 'Choisis un technicien pour que la fiche lui soit attribuée.'
+                    : technicians && d.technicienId !== session?.technicienId
+                      ? 'La date s’affiche dans ses fiches et il est prévenu par notification.'
+                      : 'La date s’affiche sur la fiche.'}
+              </p>
+            </div>
+          )}
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="ag-title">Titre</Label>

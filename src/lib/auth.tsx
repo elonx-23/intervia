@@ -24,11 +24,25 @@ export interface PseSession {
   phone: string | null
   // Code d'équipe donné à l'inscription (lien d'invitation), pas encore appliqué.
   pendingJoinCode?: string | null
-  // Autorisations du compte (admin : toutes ; secrétariat : celles que l'administrateur a ouvertes).
+  // Autorisations du compte (admin : toutes ; sinon celles que l'administrateur a ouvertes).
   permissions?: string[]
-  // Plafond de remise / majoration (% du HT) d'un compte secrétariat.
+  // Plafond de remise / majoration (% du HT), s'il y en a un.
   maxDiscount?: number | null
+  // Libellés des options activées (les seules montrées à la personne : jamais la liste de ce qui pourrait l'être).
+  accessLabels?: string[]
+  // Technicien passé provisoirement en secrétariat : `role` dit ce qu'il fait en ce moment, `baseRole` qui il est.
+  baseRole?: Role | null
+  secretariatUntil?: string | null
+  // Absent d'une session ouverte avant les options des techniciens : voir TECHNICIAN_DEFAULTS.
+  accessVersion?: number
 }
+
+// Ce qu'un technicien pouvait faire avant les options, le temps que sa session soit rafraîchie.
+const TECHNICIAN_DEFAULTS = ['documents', 'discount', 'mark_paid', 'documents_sent']
+
+// Ce que le serveur renvoie pour les droits du moment (voir accessState côté serveur).
+type AccessState = Pick<PseSession, 'role' | 'technicienId' | 'baseRole' | 'secretariatUntil' | 'permissions' | 'accessLabels' | 'maxDiscount' | 'accessVersion'>
+const ACCESS_KEYS = ['role', 'technicienId', 'baseRole', 'secretariatUntil', 'permissions', 'accessLabels', 'maxDiscount', 'accessVersion'] as const
 
 interface AuthContextValue {
   session: PseSession | null
@@ -96,6 +110,8 @@ const DEMO_SESSIONS: Record<Role, PseSession> = {
     lastName: 'Technicien',
     email: null,
     phone: null,
+    permissions: TECHNICIAN_DEFAULTS,
+    accessVersion: 2,
   },
 }
 
@@ -177,16 +193,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const check = async () => {
       try {
-        const res = await apiFetch<{ active: boolean; teamSuspended: boolean; role?: Role; permissions?: string[]; maxDiscount?: number | null }>(
-          '/api/auth/session/active',
-          { sessionId: session.sessionId },
-        )
+        const res = await apiFetch<{ active: boolean; teamSuspended: boolean } & Partial<AccessState>>('/api/auth/session/active', { sessionId: session.sessionId })
         if (!cancelled) {
           setSuspended(!res.active)
           setTeamSuspended(res.teamSuspended)
           // L'administrateur a changé le rôle ou les autorisations : l'écran suit sans reconnexion.
-          if (res.active && res.role && (res.role !== session.role || JSON.stringify(res.permissions ?? []) !== JSON.stringify(session.permissions ?? []) || (res.maxDiscount ?? null) !== (session.maxDiscount ?? null))) {
-            updateSession({ ...session, role: res.role, permissions: res.permissions ?? [], maxDiscount: res.maxDiscount ?? null })
+          if (res.active && res.role) {
+            const changed = ACCESS_KEYS.filter((k) => JSON.stringify(res[k] ?? null) !== JSON.stringify(session[k] ?? null))
+            if (changed.length > 0) updateSession({ ...session, ...Object.fromEntries(changed.map((k) => [k, res[k] ?? null])) })
           }
         }
       } catch {
@@ -227,16 +241,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
-// Ce que le compte connecté peut faire : l'administrateur a tout ; un compte secrétariat a les autorisations
-// que l'administrateur lui a ouvertes ; un technicien n'a que ses propres fiches (aucune de ces autorisations).
+// Ce que le compte connecté peut faire : l'administrateur a tout ; les autres (secrétariat, technicien) ont ce que
+// l'administrateur leur a ouvert.
 export function useAccess() {
   const { session } = useAuth()
   const role = session?.role ?? null
   const isAdmin = role === 'admin'
   const isSecretary = role === 'secretariat'
-  const granted = session?.permissions ?? []
-  const can = (key: string) => isAdmin || (isSecretary && granted.includes(key))
-  return { role, isAdmin, isSecretary, isStaff: isAdmin || isSecretary, can }
+  const isTechnician = role === 'technicien'
+  const granted = isTechnician && !session?.accessVersion ? TECHNICIAN_DEFAULTS : (session?.permissions ?? [])
+  const can = (key: string) => isAdmin || ((isSecretary || isTechnician) && granted.includes(key))
+  return { role, isAdmin, isSecretary, isTechnician, isStaff: isAdmin || isSecretary, can }
 }
 
 export function useAuth() {

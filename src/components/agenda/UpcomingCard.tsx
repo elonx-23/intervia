@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { KIND_ICON, SOFT_BG } from '@/components/agenda/kinds'
 import { Card, CardContent } from '@/components/ui/card'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
-import { addDays, eventTime, kindInfo, startOfDay, ymd, type AgendaEvent, listAgenda } from '@/lib/agenda'
+import { addDays, eventDay, eventTime, instantFromWall, kindInfo, startOfDay, wallNow, ymd, type AgendaEvent, listAgenda } from '@/lib/agenda'
 import { useAccess, useAuth } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
@@ -13,11 +13,11 @@ const SHOWN = 5
 
 // Fin réelle d'un événement (une journée entière finit à minuit).
 const endOf = (e: AgendaEvent) =>
-  e.allDay ? startOfDay(new Date(e.startsAt)).getTime() + 86400000 : e.endsAt ? Date.parse(e.endsAt) : Date.parse(e.startsAt) + 3600000
+  e.allDay ? instantFromWall(addDays(eventDay(e), 1)).getTime() : e.endsAt ? Date.parse(e.endsAt) : Date.parse(e.startsAt) + 3600000
 
-function dayLabel(iso: string) {
-  const d = startOfDay(new Date(iso))
-  const today = startOfDay(new Date())
+function dayLabel(e: AgendaEvent) {
+  const d = eventDay(e)
+  const today = startOfDay(wallNow())
   if (d.getTime() === today.getTime()) return "Aujourd'hui"
   if (d.getTime() === addDays(today, 1).getTime()) return 'Demain'
   return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short' }).replace(/^./, (c) => c.toUpperCase())
@@ -32,7 +32,7 @@ export function UpcomingCard({ className }: { className?: string }) {
 
   const load = React.useCallback(() => {
     if (!session || !allowed) return
-    const today = startOfDay(new Date())
+    const today = startOfDay(wallNow())
     listAgenda(session.sessionId, ymd(today), ymd(addDays(today, 2)))
       .then((r) => setEvents(r.events))
       .catch(() => {})
@@ -78,8 +78,8 @@ export function UpcomingCard({ className }: { className?: string }) {
           <ul className="flex flex-col gap-1.5">
             {shown.map((e, i) => {
               const Icon = KIND_ICON[e.kind]
-              const label = dayLabel(e.startsAt)
-              const newDay = i === 0 || dayLabel(shown[i - 1].startsAt) !== label
+              const label = dayLabel(e)
+              const newDay = i === 0 || dayLabel(shown[i - 1]) !== label
               return (
                 <li key={e.id} className="flex flex-col gap-1">
                   {newDay && <p className="px-1 pt-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{label}</p>}
