@@ -59,6 +59,7 @@ import {
   type DiscountType,
   type DocumentItem,
   type PseDocument,
+  editableContent,
   isValidItem,
   pruneItems,
 } from '@/lib/documents'
@@ -67,6 +68,7 @@ import { InterventionContext } from '@/components/InterventionContext'
 import { formatEuro } from '@/lib/utils'
 import { sharePdf, usePreparedPdf } from '@/lib/sharePdf'
 import { useEditorSwipe } from '@/hooks/useEditorSwipe'
+import { useLiveEvents } from '@/hooks/useLiveEvents'
 
 const EDITOR_TABS = ['modifier', 'apercu', 'historique'] as const
 import { friendlyError } from '@/lib/errors'
@@ -110,6 +112,7 @@ export default function DevisEdit() {
   const [clientOpen, setClientOpen] = React.useState(false)
   const [photoOpen, setPhotoOpen] = React.useState(false)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [adjKind, setAdjKind] = React.useState<AdjustmentKind>('remise')
   const [converting, setConverting] = React.useState(false)
   const [convertedFacture, setConvertedFacture] = React.useState<PseDocument | null>(null)
   const skipAutosave = React.useRef(true)
@@ -166,6 +169,7 @@ export default function DevisEdit() {
         discountType: d.discount_type,
         discountValue: d.discount_value,
       })
+      setAdjKind(adjustmentKindOf(d.discount_value))
       getConvertedFacture(session.sessionId, id)
         .then(setConvertedFacture)
         .catch(() => {})
@@ -232,6 +236,25 @@ export default function DevisEdit() {
     }
   }
 
+  // En direct : un autre appareil — ou le client, en signant ou en payant — change
+  // ce document pendant qu'il est ouvert ici. Statut, signature, paiement… se
+  // mettent à jour sans quitter la page. Si le contenu lui-même a été modifié ailleurs, il est rechargé aussi.
+  // Rien n'est touché pendant qu'une sauvegarde est en attente ou en cours : elle
+  // rapporte déjà la version à jour, et ce qui est en train d'être tapé reste intact.
+  const refreshLive = React.useCallback(() => {
+    if (!session || !id || saveTimer.current || savePromise.current) return
+    getDocument(session.sessionId, id)
+      .then((d) => {
+        if (saveTimer.current || savePromise.current) return
+        const current = latestRef.current.doc
+        if (!current) return
+        if (editableContent(d) !== editableContent(current)) load()
+        else if (JSON.stringify(d) !== JSON.stringify(current)) setDoc(d) // inchangé : on ne re-rend rien
+      })
+      .catch(() => {})
+  }, [session, id, load])
+  useLiveEvents(['documents_changed'], refreshLive)
+
   if (error && !doc) {
     return (
       <div className="flex-1 px-4 pt-24">
@@ -273,11 +296,14 @@ export default function DevisEdit() {
   const adj = adjustmentLabel(remise)
   const ttc = totalTTC(items, form.vatRate, form.discountType, form.discountValue)
   const canSign = doc.status === 'brouillon' || doc.status === 'envoye'
-  const adjustmentKind = adjustmentKindOf(form.discountValue)
-  const setAdjustmentKind = (kind: AdjustmentKind) =>
+  // Remise ou majoration se choisit AVANT de saisir un montant : le choix est mémorisé à part
+  // (le montant seul, à 0, ne saurait pas dire lequel des deux) puis appliqué au signe du montant.
+  const adjustmentKind = adjKind
+  const setAdjustmentKind = (kind: AdjustmentKind) => {
+    setAdjKind(kind)
     setForm((f) => ({ ...f, discountValue: signedDiscountValue(kind, Math.abs(f.discountValue)) }))
-  const setAbsDiscountValue = (abs: number) =>
-    setForm((f) => ({ ...f, discountValue: signedDiscountValue(adjustmentKindOf(f.discountValue), abs) }))
+  }
+  const setAbsDiscountValue = (abs: number) => setForm((f) => ({ ...f, discountValue: signedDiscountValue(adjKind, abs) }))
 
   const save = async () => {
     if (!session) return
@@ -674,7 +700,7 @@ export default function DevisEdit() {
 
                   <div className="flex flex-col gap-2 border-t border-border/70 pt-3 text-sm">
                     <div className="flex items-center justify-between">
-                      <span>{remise !== 0 ? adj.label : 'Remise'}</span>
+                      <span>{remise !== 0 ? adj.label : adjKind === 'majoration' ? 'Majoration' : 'Remise'}</span>
                       <span>{remise !== 0 ? `${adj.sign}${adj.amount.toFixed(2)}` : '0,00'} €</span>
                     </div>
                     <div className="flex items-center justify-between">

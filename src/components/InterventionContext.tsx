@@ -8,6 +8,7 @@ import { TradeIcon } from '@/components/TradeIcon'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useAuth } from '@/lib/auth'
+import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { formatPhone } from '@/lib/utils'
 import { STATUS_LABELS, getIntervention, listTechnicians, type Intervention } from '@/lib/interventions'
 import { INTERVENTION_TONE } from '@/lib/tones'
@@ -35,26 +36,35 @@ export function InterventionContext({ interventionId }: { interventionId: string
   const [tech, setTech] = React.useState<string | null>(null)
   const [takenBy, setTakenBy] = React.useState<TakenBy | null>(null)
 
+  const alive = React.useRef(true)
   React.useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  const load = React.useCallback(() => {
     if (!session) return
-    let cancelled = false
     getIntervention(session.sessionId, interventionId)
       .then(async (data) => {
-        if (cancelled) return
+        if (!alive.current) return
         setI(data)
         if (data.technicien_id) {
           const techs = await listTechnicians(session.sessionId).catch(() => [])
           const t = techs.find((x) => x.id === data.technicien_id)
-          if (!cancelled && t) setTech(`${t.first_name} ${t.last_name}`.trim())
+          if (alive.current && t) setTech(`${t.first_name} ${t.last_name}`.trim())
         }
         const shares = await getShares(session.sessionId, interventionId).catch(() => null)
-        if (!cancelled && shares) setTakenBy(shares.takenBy)
+        if (alive.current && shares) setTakenBy(shares.takenBy)
       })
       .catch(() => {})
-    return () => {
-      cancelled = true
-    }
   }, [session, interventionId])
+  React.useEffect(() => {
+    load()
+  }, [load])
+  // Statut, technicien, prise en charge : la carte suit les changements faits ailleurs.
+  useLiveEvents(['interventions_changed'], load)
 
   if (!i || !session) return null
   const client = [i.client_first_name, i.client_last_name].filter(Boolean).join(' ')

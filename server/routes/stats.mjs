@@ -24,6 +24,9 @@ function requireRange(req, res) {
 // - Une intervention « terminée » l'est aussi une fois validée ou facturée,
 //   et compte à la date où elle a été terminée.
 // - Les documents supprimés ne comptent jamais.
+// - Seules les factures ACQUITTÉES (payées) comptent dans les statistiques, au jour
+//   de leur paiement. Celles qui restent à acquitter et les devis pas encore signés
+//   ont leurs propres listes (/a-acquitter et /devis-non-signes).
 const DONE = "('terminee','validee','facturee')"
 const DONE_AT = 'COALESCE(completed_at, validated_at, created_at)'
 
@@ -63,6 +66,38 @@ function totalTTC(doc) {
 const cents = (n) => Math.round(n * 100) / 100
 const sumTTC = (docs) => docs.reduce((sum, d) => sum + totalTTC(d), 0)
 
+// Factures acquittées de l'équipe dont le paiement tombe dans [start, end[.
+const paidInvoices = (teamId, start, end) =>
+  db
+    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND status = 'payee' AND team_id = ? AND deleted_at IS NULL AND paid_at >= ? AND paid_at < ?")
+    .all(teamId, start, end)
+
+// Répartition par type d'intervention : fiches reçues dans la période (nombre) et
+// chiffre d'affaires des factures acquittées dans la période, classé selon le type
+// de la fiche (« Autre » pour une facture sans fiche).
+function secteurBreakdown(teamId, start, end) {
+  const byType = new Map()
+  const entry = (type) => {
+    if (!byType.has(type)) byType.set(type, { type, total: 0, ca: 0 })
+    return byType.get(type)
+  }
+  const received = db
+    .prepare(
+      "SELECT intervention_type AS type, COUNT(*) AS c FROM interventions WHERE team_id = ? AND intervention_type != '' AND created_at >= ? AND created_at < ? GROUP BY intervention_type",
+    )
+    .all(teamId, start, end)
+  for (const r of received) entry(r.type).total = r.c
+  const paid = db
+    .prepare(
+      `SELECT d.*, i.intervention_type FROM documents d
+       LEFT JOIN interventions i ON i.id = d.intervention_id
+       WHERE d.kind = 'facture' AND d.status = 'payee' AND d.team_id = ? AND d.deleted_at IS NULL AND d.paid_at >= ? AND d.paid_at < ?`,
+    )
+    .all(teamId, start, end)
+  for (const d of paid) entry(d.intervention_type || 'Autre').ca += totalTTC(d)
+  return [...byType.values()].map((e) => ({ ...e, ca: cents(e.ca) })).sort((a, b) => b.ca - a.ca || b.total - a.total)
+}
+
 // Devis/factures d'un technicien : ceux des fiches qui lui sont attribuées, ou
 // qu'il a faits lui-même sans fiche (documents.technicien_id). Même règle sur
 // sa page et dans le classement de l'admin : les chiffres se recoupent.
@@ -77,6 +112,10 @@ function technicienDocs(technicienId, teamId, kind, where = '', params = []) {
     .all(teamId, kind, technicienId, ...params)
 }
 
+// Factures acquittées d'un technicien dont le paiement tombe dans [start, end[.
+const technicienPaidInvoices = (technicienId, teamId, start, end) =>
+  technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'payee' AND d.paid_at >= ? AND d.paid_at < ?", [start, end])
+
 statsRouter.get('/admin', requireAdmin, (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
@@ -89,12 +128,10 @@ statsRouter.get('/admin', requireAdmin, (req, res) => {
     .prepare('SELECT COUNT(*) AS c FROM interventions WHERE team_id = ? AND created_at >= ? AND created_at < ?')
     .get(teamId, start, end).c
 
-  // CA facturé = total TTC des factures émises dans la période ; panier moyen
-  // = ce CA divisé par le nombre de ces factures (les deux se recoupent).
-  const factures = db
-    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND team_id = ? AND deleted_at IS NULL AND issue_date BETWEEN ? AND ?")
-    .all(teamId, from, to)
-  const ca = factures.reduce((sum, d) => sum + totalTTC(d), 0)
+  // CA = total TTC des factures acquittées dans la période ; panier moyen = ce CA
+  // divisé par le nombre de ces factures (les deux se recoupent).
+  const factures = paidInvoices(teamId, start, end)
+  const ca = sumTTC(factures)
   const panierMoyen = factures.length ? ca / factures.length : 0
 
   // En cours = état actuel (pas lié à la période).
@@ -133,20 +170,7 @@ statsRouter.get('/admin', requireAdmin, (req, res) => {
   }))
   byTechnicien.sort((a, b) => b.ca - a.ca)
 
-  // Par secteur : nombre reçu dans la période, CA (montant des fiches) de
-  // celles terminées dans la période.
-  const bySecteur = db
-    .prepare(
-      `SELECT intervention_type AS type,
-              SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total,
-              COALESCE(SUM(CASE WHEN status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ? THEN amount ELSE 0 END), 0) AS ca
-       FROM interventions
-       WHERE team_id = ? AND intervention_type != ''
-       GROUP BY intervention_type
-       HAVING total > 0 OR ca > 0
-       ORDER BY ca DESC`,
-    )
-    .all(start, end, start, end, teamId)
+  const bySecteur = secteurBreakdown(teamId, start, end)
 
   res.json({
     total_interventions: totalInterventions,
@@ -166,19 +190,17 @@ statsRouter.get('/admin', requireAdmin, (req, res) => {
 })
 
 // Série CA/jour sur la période — alimente le petit graphique du tableau de
-// bord admin. Un jour sans facture apparaît quand même avec ca = 0 (pas de
-// trou dans le graphique).
+// bord admin : factures acquittées, au jour du paiement. Un jour sans paiement
+// apparaît quand même avec ca = 0 (pas de trou dans le graphique).
 statsRouter.get('/admin/timeseries', requireAdmin, (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
-  const rows = db
-    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND team_id = ? AND deleted_at IS NULL AND issue_date BETWEEN ? AND ?")
-    .all(req.caller.team_id, from, to)
+  const rows = paidInvoices(req.caller.team_id, ...bounds(from, to))
 
   const byDay = new Map()
   for (const d of rows) {
-    const day = d.issue_date.slice(0, 10)
+    const day = parisDay(d.paid_at)
     byDay.set(day, (byDay.get(day) ?? 0) + totalTTC(d))
   }
 
@@ -232,32 +254,18 @@ function periodFigures(teamId, from, to) {
   }
 
   const caByDay = zero()
-  const encaisseByDay = zero()
   const interventionsByDay = zero()
   const termineesByDay = zero()
   const devisByDay = zero()
   const signesByDay = zero()
 
-  const factures = db
-    .prepare("SELECT * FROM documents WHERE kind = 'facture' AND team_id = ? AND deleted_at IS NULL AND issue_date BETWEEN ? AND ?")
-    .all(teamId, from, to)
+  // CA = factures acquittées, au jour de leur paiement.
+  const factures = paidInvoices(teamId, start, end)
   let ca = 0
   for (const d of factures) {
     const ttc = totalTTC(d)
     ca += ttc
-    add(caByDay, d.issue_date.slice(0, 10), ttc)
-  }
-
-  const payees = db
-    .prepare(
-      "SELECT * FROM documents WHERE kind = 'facture' AND status = 'payee' AND team_id = ? AND deleted_at IS NULL AND paid_at >= ? AND paid_at < ?",
-    )
-    .all(teamId, start, end)
-  let encaisse = 0
-  for (const d of payees) {
-    const ttc = totalTTC(d)
-    encaisse += ttc
-    add(encaisseByDay, parisDay(d.paid_at), ttc)
+    add(caByDay, parisDay(d.paid_at), ttc)
   }
 
   const created = db.prepare('SELECT created_at FROM interventions WHERE team_id = ? AND created_at >= ? AND created_at < ?').all(teamId, start, end)
@@ -286,7 +294,6 @@ function periodFigures(teamId, from, to) {
   return {
     figures: {
       ca: cents(ca),
-      encaisse: cents(encaisse),
       interventions: created.length,
       terminees: done.length,
       nb_factures: factures.length,
@@ -298,7 +305,6 @@ function periodFigures(teamId, from, to) {
     series: days.map((date) => ({
       date,
       ca: cents(caByDay.get(date)),
-      encaisse: cents(encaisseByDay.get(date)),
       interventions: interventionsByDay.get(date),
       terminees: termineesByDay.get(date),
       devis: devisByDay.get(date),
@@ -349,18 +355,7 @@ statsRouter.get('/admin/overview', requireAdmin, (req, res) => {
     .map((t) => ({ technicien_id: t.id, name: `${t.first_name} ${t.last_name}`.trim(), ...technicienCounts(t.id, teamId, from, to) }))
     .sort((a, b) => b.ca - a.ca)
 
-  const bySecteur = db
-    .prepare(
-      `SELECT intervention_type AS type,
-              SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total,
-              COALESCE(SUM(CASE WHEN status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ? THEN amount ELSE 0 END), 0) AS ca
-       FROM interventions
-       WHERE team_id = ? AND intervention_type != ''
-       GROUP BY intervention_type
-       HAVING total > 0 OR ca > 0
-       ORDER BY ca DESC`,
-    )
-    .all(start, end, start, end, teamId)
+  const bySecteur = secteurBreakdown(teamId, start, end)
 
   const callRow = db
     .prepare(
@@ -403,13 +398,10 @@ function technicienCounts(technicienId, teamId, from, to) {
        WHERE technicien_id = ? AND team_id = ? AND status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ?`,
     )
     .get(technicienId, teamId, start, end).c
-  // Chiffre d'affaires = ses factures émises dans la période (même règle que le
-  // « CA facturé » de l'entreprise) ; encaissé = ses factures payées dans la période.
-  const factures = technicienDocs(technicienId, teamId, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])
+  // Chiffre d'affaires = ses factures acquittées dans la période (même règle que le
+  // CA de l'entreprise).
+  const factures = technicienPaidInvoices(technicienId, teamId, start, end)
   const ca = sumTTC(factures)
-  const encaisse = sumTTC(
-    technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'payee' AND d.paid_at >= ? AND d.paid_at < ?", [start, end]),
-  )
   // Devis montrés au client dans la période (un brouillon ne compte pas), et signés.
   const devis = technicienDocs(technicienId, teamId, 'devis', "AND d.status != 'brouillon' AND d.issue_date BETWEEN ? AND ?", [from, to])
   return {
@@ -419,7 +411,6 @@ function technicienCounts(technicienId, teamId, from, to) {
     ca_ht: cents(factures.reduce((sum, d) => sum + totalHT(d), 0)),
     nb_factures: factures.length,
     panier_moyen: cents(factures.length ? ca / factures.length : 0),
-    encaisse: cents(encaisse),
     devis_total: devis.length,
     devis_signes: devis.filter((d) => d.status === 'signe').length,
   }
@@ -451,13 +442,11 @@ statsRouter.get('/technicien', (req, res) => {
   const prevRange = previousRange(from, to)
   const previous = technicienCounts(technicienId, teamId, prevRange.from, prevRange.to)
 
-  // Reste à encaisser : ses factures émises et pas encore payées (état actuel).
-  const unpaid = technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'emise'")
-
-  // Répartition par type d'intervention : son chiffre facturé de la période,
-  // classé selon le type de la fiche (« Autre » pour une facture sans fiche).
+  // Répartition par type d'intervention : ses factures acquittées de la période,
+  // classées selon le type de la fiche (« Autre » pour une facture sans fiche).
+  const [start, end] = bounds(from, to)
   const bySecteurMap = new Map()
-  for (const f of technicienDocs(technicienId, teamId, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])) {
+  for (const f of technicienPaidInvoices(technicienId, teamId, start, end)) {
     const type = f.intervention_type || 'Autre'
     const entry = bySecteurMap.get(type) ?? { type, total: 0, ca: 0 }
     entry.total += 1
@@ -471,26 +460,23 @@ statsRouter.get('/technicien', (req, res) => {
     total_interventions_prev: previous.total_interventions,
     terminees_prev: previous.terminees,
     ca_prev: previous.ca,
-    encaisse_prev: previous.encaisse,
     nb_factures_prev: previous.nb_factures,
     panier_moyen_prev: previous.panier_moyen,
-    a_encaisser: cents(sumTTC(unpaid)),
-    nb_a_encaisser: unpaid.length,
     by_secteur: bySecteur,
   })
 })
 
-// Série CA/jour du technicien sur la période : ses factures émises chaque jour
-// (même règle que son chiffre d'affaires ci-dessus).
+// Série CA/jour du technicien sur la période : ses factures acquittées, au jour du
+// paiement (même règle que son chiffre d'affaires ci-dessus).
 statsRouter.get('/technicien/timeseries', (req, res) => {
   if (req.caller.role !== 'technicien') return res.status(403).json({ error: 'Accès refusé' })
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
-  const factures = technicienDocs(req.caller.technicien_id, req.caller.team_id, 'facture', 'AND d.issue_date BETWEEN ? AND ?', [from, to])
+  const factures = technicienPaidInvoices(req.caller.technicien_id, req.caller.team_id, ...bounds(from, to))
   const byDay = new Map()
   for (const f of factures) {
-    const day = f.issue_date.slice(0, 10)
+    const day = parisDay(f.paid_at)
     byDay.set(day, (byDay.get(day) ?? 0) + totalTTC(f))
   }
 
@@ -505,6 +491,310 @@ statsRouter.get('/technicien/timeseries', (req, res) => {
     cur.setDate(cur.getDate() + 1)
   }
   res.json(days)
+})
+
+// ===== Onglets « À acquitter » et « Devis non signés » =====
+// Même règle pour l'admin (toute l'équipe) et le technicien (ses documents). État
+// actuel, pas lié à une période : ce sont des listes de choses à relancer.
+
+// Documents du demandeur : toute l'équipe pour l'admin (avec le nom du technicien),
+// seulement les siens pour un technicien. `where` porte sur l'alias « d ».
+function docsOfCaller(caller, kind, where) {
+  if (caller.role !== 'admin') return technicienDocs(caller.technicien_id, caller.team_id, kind, `AND ${where}`)
+  return db
+    .prepare(
+      `SELECT d.*, TRIM(COALESCE(t.first_name, '') || ' ' || COALESCE(t.last_name, '')) AS technicien_name
+       FROM documents d
+       LEFT JOIN interventions i ON i.id = d.intervention_id
+       LEFT JOIN technicians t ON t.id = COALESCE(i.technicien_id, d.technicien_id)
+       WHERE d.team_id = ? AND d.kind = ? AND d.deleted_at IS NULL AND ${where}`,
+    )
+    .all(caller.team_id, kind)
+}
+
+const clientName = (d) => [d.client_first_name, d.client_last_name].filter(Boolean).join(' ') || 'Client sans nom'
+
+// Factures émises, pas encore payées : les plus en retard d'abord.
+statsRouter.get('/a-acquitter', (req, res) => {
+  const today = parisDay(new Date().toISOString())
+  const items = docsOfCaller(req.caller, 'facture', "d.status = 'emise'")
+    .map((d) => {
+      const due = d.due_date ? d.due_date.slice(0, 10) : null
+      return {
+        id: d.id,
+        number: d.number,
+        client: clientName(d),
+        amount: cents(totalTTC(d)),
+        issue_date: d.issue_date.slice(0, 10),
+        due_date: due,
+        days_late: due && due < today ? dayDiff(today, due) : 0,
+        relance_count: d.relance_count ?? 0,
+        technicien: d.technicien_name || null,
+      }
+    })
+    .sort((a, b) => (a.due_date ?? a.issue_date).localeCompare(b.due_date ?? b.issue_date) || a.number.localeCompare(b.number))
+  const late = items.filter((i) => i.days_late > 0)
+  res.json({
+    count: items.length,
+    total: cents(items.reduce((sum, i) => sum + i.amount, 0)),
+    late_count: late.length,
+    late_total: cents(late.reduce((sum, i) => sum + i.amount, 0)),
+    items,
+  })
+})
+
+// Devis montrés au client (envoyés ou expirés) mais pas signés : les plus anciens
+// d'abord. Un brouillon jamais envoyé n'est pas « en attente de signature ».
+statsRouter.get('/devis-non-signes', (req, res) => {
+  const today = parisDay(new Date().toISOString())
+  const items = docsOfCaller(req.caller, 'devis', "d.status != 'signe' AND d.status != 'brouillon'")
+    .map((d) => {
+      const validity = d.validity_date ? d.validity_date.slice(0, 10) : null
+      const issued = d.issue_date.slice(0, 10)
+      return {
+        id: d.id,
+        number: d.number,
+        client: clientName(d),
+        amount: cents(totalTTC(d)),
+        issue_date: issued,
+        validity_date: validity,
+        expired: d.status === 'expire' || Boolean(validity && validity < today),
+        days_waiting: dayDiff(today, issued),
+        relance_count: d.relance_count ?? 0,
+        technicien: d.technicien_name || null,
+      }
+    })
+    .sort((a, b) => a.issue_date.localeCompare(b.issue_date) || a.number.localeCompare(b.number))
+  const expired = items.filter((i) => i.expired)
+  res.json({
+    count: items.length,
+    total: cents(items.reduce((sum, i) => sum + i.amount, 0)),
+    expired_count: expired.length,
+    items,
+  })
+})
+
+// ===== Villes : interventions et rapports regroupés par ville =====
+// Paris est découpé par arrondissement (code postal 75001 → 1er … 75020 → 20e). Une
+// ville se reconnaît à son nom (sans accents ni majuscules : « Saint-Denis » =
+// « saint denis ») ; sans nom, on prend le code postal.
+
+const cityKey = (name) =>
+  String(name ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+
+// 75001–75020 (et 75116, l'ancien code du 16e) → 1 à 20 ; sinon null.
+function parisArrondissement(postalCode) {
+  const cp = String(postalCode ?? '').replace(/\s/g, '')
+  if (cp === '75116') return 16
+  return /^750(0[1-9]|1\d|20)$/.test(cp) ? Number(cp.slice(3)) : null
+}
+
+// { key, label, arr } d'une adresse : arr n'existe que pour Paris.
+function areaOf(city, postalCode) {
+  const arr = parisArrondissement(postalCode)
+  if (arr) return { key: 'paris', label: 'Paris', arr }
+  const name = String(city ?? '').trim()
+  const key = cityKey(name)
+  // « Paris 11e », « Paris 11 », « Paris 11ème » : l'arrondissement se lit dans le nom.
+  const named = /^paris (\d{1,2})( ?(e|er|eme))?$/.exec(key)
+  if (named && Number(named[1]) >= 1 && Number(named[1]) <= 20) return { key: 'paris', label: 'Paris', arr: Number(named[1]) }
+  if (key === 'paris') return { key: 'paris', label: 'Paris', arr: null }
+  if (key) return { key, label: name, arr: null }
+  const cp = String(postalCode ?? '').replace(/\s/g, '')
+  if (cp) return { key: `cp-${cp}`, label: `Code postal ${cp}`, arr: null }
+  return { key: 'inconnue', label: 'Ville non renseignée', arr: null }
+}
+
+// Tout ce qu'il faut pour classer par lieu : fiches reçues, rapports écrits et factures
+// acquittées de la période (toutes périodes si from/to absents). Une facture prend le lieu
+// de sa fiche, ou son propre lieu quand elle n'en a pas ; un rapport le sien, ou celui de sa fiche.
+function villeRows(teamId, from, to) {
+  const ranged = Boolean(from && to)
+  const [start, end] = ranged ? bounds(from, to) : [null, null]
+  const range = (col) => (ranged ? ` AND ${col} >= ? AND ${col} < ?` : '')
+  const args = ranged ? [teamId, start, end] : [teamId]
+
+  const interventions = db
+    .prepare(
+      `SELECT i.*, TRIM(COALESCE(t.first_name, '') || ' ' || COALESCE(t.last_name, '')) AS technicien_name
+       FROM interventions i LEFT JOIN technicians t ON t.id = i.technicien_id
+       WHERE i.team_id = ?${range('i.created_at')}`,
+    )
+    .all(...args)
+    .map((r) => ({ ...r, area: areaOf(r.city, r.postal_code) }))
+
+  const rapports = db
+    .prepare(
+      `SELECT r.*, i.city AS i_city, i.postal_code AS i_cp FROM intervention_reports r
+       LEFT JOIN interventions i ON i.id = r.intervention_id
+       WHERE r.team_id = ?${range('r.created_at')}`,
+    )
+    .all(...args)
+    .map((r) => ({ ...r, area: areaOf(r.city || r.i_city, r.postal_code || r.i_cp) }))
+
+  const factures = db
+    .prepare(
+      `SELECT d.*, i.city AS i_city, i.postal_code AS i_cp FROM documents d
+       LEFT JOIN interventions i ON i.id = d.intervention_id
+       WHERE d.kind = 'facture' AND d.status = 'payee' AND d.team_id = ? AND d.deleted_at IS NULL${range('d.paid_at')}`,
+    )
+    .all(...args)
+    .map((d) => ({ ...d, ttc: totalTTC(d), area: areaOf(d.i_city || d.city, d.i_cp || d.postal_code) }))
+
+  return { interventions, rapports, factures }
+}
+
+const emptyFigures = () => ({ interventions: 0, terminees: 0, ca: 0, rapports: 0 })
+const DONE_STATUSES = new Set(['terminee', 'validee', 'facturee'])
+
+function cityEntry(map, area) {
+  let c = map.get(area.key)
+  if (!c) {
+    c = { ...emptyFigures(), key: area.key, label: area.label, arrs: new Map(), spellings: new Map() }
+    map.set(area.key, c)
+  }
+  return c
+}
+
+function addFigures(map, area, field, n = 1) {
+  const c = cityEntry(map, area)
+  c[field] += n
+  if (area.key === 'paris') {
+    const k = area.arr ?? 0
+    let a = c.arrs.get(k)
+    if (!a) {
+      a = emptyFigures()
+      c.arrs.set(k, a)
+    }
+    a[field] += n
+  }
+}
+
+// Résumé : une ligne par ville, et pour Paris une ligne par arrondissement.
+statsRouter.get('/villes', requireAdmin, (req, res) => {
+  const { from, to } = req.query
+  const range = from && to ? { from: String(from), to: String(to) } : null
+  const { interventions, rapports, factures } = villeRows(req.caller.team_id, range?.from, range?.to)
+
+  const cities = new Map()
+  for (const r of interventions) {
+    addFigures(cities, r.area, 'interventions')
+    if (DONE_STATUSES.has(r.status)) addFigures(cities, r.area, 'terminees')
+    // Libellé = l'orthographe la plus fréquente de la ville.
+    const c = cities.get(r.area.key)
+    const name = String(r.city ?? '').trim()
+    if (name) c.spellings.set(name, (c.spellings.get(name) ?? 0) + 1)
+  }
+  for (const r of rapports) addFigures(cities, r.area, 'rapports')
+  for (const d of factures) addFigures(cities, d.area, 'ca', d.ttc)
+
+  const round = (o) => ({ ...o, ca: cents(o.ca) })
+  const list = [...cities.values()].map((c) => {
+    const label = c.key === 'paris' ? 'Paris' : [...c.spellings.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? c.label
+    const out = { key: c.key, label, ...round(c) }
+    delete out.arrs
+    delete out.spellings
+    if (c.key === 'paris') {
+      out.arrondissements = Array.from({ length: 20 }, (_, i) => ({ arr: i + 1, ...round(c.arrs.get(i + 1) ?? emptyFigures()) }))
+      if (c.arrs.has(0)) out.arrondissements.push({ arr: null, ...round(c.arrs.get(0)) })
+    }
+    return out
+  })
+  // Les villes les plus actives d'abord ; « non renseignée » toujours en dernier.
+  list.sort((a, b) => (a.key === 'inconnue') - (b.key === 'inconnue') || b.interventions - a.interventions || b.rapports - a.rapports || a.label.localeCompare(b.label, 'fr'))
+
+  res.json({
+    range,
+    totals: round({
+      interventions: interventions.length,
+      terminees: interventions.filter((r) => DONE_STATUSES.has(r.status)).length,
+      ca: factures.reduce((sum, d) => sum + d.ttc, 0),
+      rapports: rapports.length,
+    }),
+    cities: list,
+  })
+})
+
+const topCounts = (values, limit) => {
+  const counts = new Map()
+  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1)
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'))
+    .slice(0, limit)
+    .map(([label, count]) => ({ label, count }))
+}
+
+// Détail d'une ville, ou d'un arrondissement de Paris (?arr=11 ; ?arr=autre pour Paris sans
+// arrondissement connu) : chiffres, répartition par type, statistiques des rapports, et la
+// liste des interventions (les plus récentes d'abord).
+statsRouter.get('/villes/detail', requireAdmin, (req, res) => {
+  const city = String(req.query.city ?? '')
+  if (!city) return res.status(400).json({ error: 'Ville requise' })
+  const { from, to } = req.query
+  const arrParam = req.query.arr === undefined || req.query.arr === '' ? null : String(req.query.arr)
+  const inScope = (area) => {
+    if (area.key !== city) return false
+    if (arrParam === null) return true
+    return arrParam === 'autre' ? area.arr === null : area.arr === Number(arrParam)
+  }
+  const rows = villeRows(req.caller.team_id, from && to ? String(from) : null, from && to ? String(to) : null)
+  const interventions = rows.interventions.filter((r) => inScope(r.area))
+  const rapports = rows.rapports.filter((r) => inScope(r.area))
+  const factures = rows.factures.filter((d) => inScope(d.area))
+
+  const durations = rapports
+    .map((r) => (r.arrival_at && r.end_at ? (new Date(r.end_at) - new Date(r.arrival_at)) / 60000 : null))
+    .filter((m) => m !== null && Number.isFinite(m) && m > 0 && m < 1440)
+  const motifs = []
+  for (const r of rapports) {
+    try {
+      for (const m of JSON.parse(r.motifs || '[]')) motifs.push(String(m).trim())
+    } catch {
+      /* motifs illisibles : ignorés */
+    }
+  }
+
+  const ca = factures.reduce((sum, d) => sum + d.ttc, 0)
+  const label = interventions[0] ? interventions[0].area.label : rapports[0]?.area.label ?? factures[0]?.area.label ?? ''
+  const newest = [...interventions].sort((a, b) => b.created_at.localeCompare(a.created_at))
+
+  res.json({
+    label,
+    arr: arrParam === null || arrParam === 'autre' ? null : Number(arrParam),
+    figures: {
+      interventions: interventions.length,
+      terminees: interventions.filter((r) => DONE_STATUSES.has(r.status)).length,
+      ca: cents(ca),
+      factures: factures.length,
+      panier_moyen: cents(factures.length ? ca / factures.length : 0),
+    },
+    by_type: topCounts(interventions.map((r) => r.intervention_type), 8),
+    rapports: {
+      count: rapports.length,
+      avg_minutes: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,
+      measured: durations.length,
+      motifs: topCounts(motifs, 8),
+      types: topCounts(rapports.map((r) => r.intervention_type), 5),
+      technicians: topCounts(rapports.map((r) => r.technicien_name), 5),
+    },
+    interventions_total: interventions.length,
+    interventions: newest.slice(0, 300).map((r) => ({
+      id: r.id,
+      reference: r.reference,
+      client: [r.client_first_name, r.client_last_name].filter(Boolean).join(' ') || 'Client sans nom',
+      type: r.intervention_type,
+      status: r.status,
+      address: [r.address, [r.postal_code, r.city].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+      created_at: r.created_at,
+      amount: r.amount,
+      technicien: r.technicien_name || null,
+    })),
+  })
 })
 
 statsRouter.get('/releve', (req, res) => {

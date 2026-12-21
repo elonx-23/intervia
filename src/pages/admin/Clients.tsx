@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/lib/auth'
+import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { listClients, type ClientSummary } from '@/lib/clients'
 import { friendlyError } from '@/lib/errors'
 
@@ -26,12 +27,25 @@ export default function Clients() {
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [search, setSearch] = React.useState('')
 
-  React.useEffect(() => {
+  // Une actualisation en direct qui échoue (réseau coupé un instant) ne doit rien afficher :
+  // l'erreur n'est montrée que si la liste n'a jamais pu se charger.
+  const loaded = React.useRef(false)
+  const load = React.useCallback(() => {
     if (!session) return
     listClients(session.sessionId)
-      .then(setClients)
-      .catch((e) => setError(friendlyError(e, 'Erreur de chargement.')))
+      .then((list) => {
+        loaded.current = true
+        setClients(list)
+      })
+      .catch((e) => {
+        if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
+      })
   }, [session])
+  React.useEffect(() => {
+    load()
+  }, [load])
+  // Nouveau devis, nouvelle facture, nouveau client : la liste se met à jour toute seule.
+  useLiveEvents(['documents_changed', 'interventions_changed'], load)
 
   const filtered = React.useMemo(() => {
     if (!clients) return null

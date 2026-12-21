@@ -7,6 +7,7 @@ import {
   ClipboardList,
   Contact,
   Euro,
+  MapPin,
   Megaphone,
   Phone,
   Plus,
@@ -247,7 +248,7 @@ export default function Dashboard() {
               <StatCard
                 icon={Euro}
                 tone={TONE_ICON.amber}
-                label="CA facturé"
+                label="CA acquitté"
                 value={fmtEuro(stats.ca)}
               />
               <StatCard
@@ -356,7 +357,7 @@ export default function Dashboard() {
           </>
         )}
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Link to="/techniciens">
             <Card className="py-4">
               <CardContent className="flex flex-col items-center gap-2 px-3 text-center">
@@ -384,6 +385,16 @@ export default function Dashboard() {
                   <Phone className="size-4" />
                 </div>
                 <span className="text-sm font-medium">Téléphonie</span>
+              </CardContent>
+            </Card>
+          </Link>
+          <Link to="/villes">
+            <Card className="py-4">
+              <CardContent className="flex flex-col items-center gap-2 px-3 text-center">
+                <div className="flex size-8 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <MapPin className="size-4" />
+                </div>
+                <span className="text-sm font-medium">Villes</span>
               </CardContent>
             </Card>
           </Link>

@@ -193,6 +193,56 @@ export interface CallRecord {
   intervention_id: string | null
   intervention_reference: string | null
   client_name: string | null
+  // Sans fiche : date à laquelle le client a été rappelé (onglet « À rappeler »).
+  callback_at: string | null
+}
+
+// Onglet « À rappeler » : un client par numéro dont l'appel n'a pas donné de fiche (14 derniers jours).
+export interface CallbackItem {
+  number: string
+  name: string | null
+  last_call_id: string
+  last_at: string
+  duration_seconds: number | null
+  summary: string | null
+  calls: number
+}
+
+export interface CallbackList {
+  days: number
+  count: number
+  items: CallbackItem[]
+}
+
+export async function getCallbacks(sessionId: string) {
+  return apiFetch<CallbackList>('/api/telephony/a-rappeler', { sessionId })
+}
+
+// done: true = « C'est fait » ; false = remettre dans la liste.
+export async function markCallback(sessionId: string, number: string, done: boolean) {
+  return apiFetch<{ ok: true; updated: number }>('/api/telephony/a-rappeler/done', { method: 'POST', sessionId, body: { number, done } })
+}
+
+// Onglet « Stats » : activité des appels reçus sur 7, 30 ou 90 jours.
+export interface CallStats {
+  days: number
+  total: number
+  with_fiche: number
+  // % d'appels qui ont donné une fiche ; null sans appel.
+  conversion: number | null
+  avg_duration_seconds: number | null
+  total_duration_seconds: number
+  callers: number
+  repeat_callers: number
+  to_callback: number
+  by_day: Array<{ date: string; calls: number; fiches: number }>
+  by_hour: number[]
+  // Lundi → dimanche.
+  by_weekday: number[]
+}
+
+export async function getCallStats(sessionId: string, days: number) {
+  return apiFetch<CallStats>(`/api/telephony/stats?days=${days}`, { sessionId })
 }
 
 export async function listCalls(sessionId: string) {

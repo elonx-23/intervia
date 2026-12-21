@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AddressField } from '@/components/AddressField'
 import { PhotoUploader } from '@/components/PhotoUploader'
 import { CallSummary } from '@/components/CallSummary'
+import { AddressMap } from '@/components/AddressMap'
 import { WhatsAppSendButton, WhatsAppShareStatus } from '@/components/WhatsAppShare'
 import { ficheText } from '@/lib/whatsapp'
 import { INTERVENTION_TONE, TONE_ICON, documentTone, friendlyDate } from '@/lib/tones'
@@ -448,6 +449,11 @@ export default function InterventionDetail() {
                     </span>
                   </a>
                 )}
+                {(intervention.address || intervention.city) && (
+                  <AddressMap
+                    address={[intervention.address, [intervention.postal_code, intervention.city].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
+                  />
+                )}
                 {(intervention.floor || intervention.access_codes) && (
                   <div className="flex items-center gap-3">
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-tone-amber-soft text-tone-amber-ink">
@@ -494,7 +500,14 @@ export default function InterventionDetail() {
                         <p className="truncate text-sm font-medium">
                           {d.kind === 'devis' ? 'Devis' : 'Facture'} {d.number}
                         </p>
-                        <Badge variant={documentTone(d.kind, d.status)}>{statusLabel}</Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={documentTone(d.kind, d.status)}>{statusLabel}</Badge>
+                          {d.auto_matched && (
+                            <span className="text-xs text-muted-foreground" title="Pas relié à la fiche : même nom de client et même adresse">
+                              rapproché automatiquement
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <span className="font-semibold tabular-nums">{ttc.toFixed(2)} €</span>

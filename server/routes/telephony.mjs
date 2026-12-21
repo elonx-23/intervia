@@ -2,6 +2,7 @@ import { Router } from 'express'
 
 import { requireAdmin, requireAuth } from '../auth.mjs'
 import { db, getSetting } from '../db.mjs'
+import { broadcast } from '../events.mjs'
 import { getTelephonyConfig, isTelephonyConfigured, updateTelephonyConfig } from '../ovh.mjs'
 import {
   LEGAL_FORMS,
@@ -265,12 +266,11 @@ telephonyRouter.delete('/numbers/:serviceName', async (req, res) => {
 // sinon de la fiche la plus récente avec le même numéro (client déjà connu).
 // Colonnes listées une à une : l'adresse du fichier audio (propre au
 // fournisseur) ne doit jamais sortir de l'API.
-telephonyRouter.get('/calls', (req, res) => {
-  const rows = db
-    .prepare(
-      `SELECT c.id, c.direction, c.from_number, c.to_number, c.status, c.duration_seconds,
+// Appels de l'équipe avec le nom du client (fiche liée, sinon fiche au même numéro). Les routes
+// ajoutent leurs conditions après « WHERE c.team_id = ? ».
+const CALLS_QUERY = `SELECT c.id, c.direction, c.from_number, c.to_number, c.status, c.duration_seconds,
          (c.recording_url IS NOT NULL) AS has_recording, c.summary, c.transcription, c.transcription_status,
-         c.started_at, c.ended_at, c.intervention_id,
+         c.started_at, c.ended_at, c.intervention_id, c.callback_at,
          i.reference AS intervention_reference,
          COALESCE(
            NULLIF(TRIM(i.client_first_name || ' ' || i.client_last_name), ''),
@@ -286,11 +286,104 @@ telephonyRouter.get('/calls', (req, res) => {
          ) AS client_name
        FROM calls c
        LEFT JOIN interventions i ON i.id = c.intervention_id
-       WHERE c.team_id = ?
-       ORDER BY c.started_at DESC LIMIT 200`,
-    )
-    .all(req.caller.team_id)
+       WHERE c.team_id = ?`
+
+telephonyRouter.get('/calls', (req, res) => {
+  const rows = db.prepare(`${CALLS_QUERY} ORDER BY c.started_at DESC LIMIT 200`).all(req.caller.team_id)
   res.json(rows.map((r) => ({ ...r, has_recording: Boolean(r.has_recording) })))
+})
+
+// ----- Onglet « À rappeler » : appels reçus qui n'ont pas donné de fiche -----
+const CALLBACK_DAYS = 14
+const digitsOf = (n) => String(n ?? '').replace(/\D/g, '')
+const numberKey = (n) => digitsOf(n).slice(-9)
+
+// Un client par numéro : son dernier appel sans fiche (14 derniers jours), pas encore rappelé.
+telephonyRouter.get('/a-rappeler', (req, res) => {
+  const since = new Date(Date.now() - CALLBACK_DAYS * 86400000).toISOString()
+  const rows = db
+    .prepare(`${CALLS_QUERY} AND c.direction = 'inbound' AND c.intervention_id IS NULL AND c.callback_at IS NULL AND c.from_number IS NOT NULL AND c.started_at >= ? ORDER BY c.started_at DESC`)
+    .all(req.caller.team_id, since)
+  const byNumber = new Map()
+  for (const r of rows) {
+    const key = numberKey(r.from_number)
+    if (key.length < 6) continue
+    const entry = byNumber.get(key)
+    if (entry) entry.calls += 1
+    else byNumber.set(key, { number: r.from_number, name: r.client_name, last_call_id: r.id, last_at: r.started_at, duration_seconds: r.duration_seconds, summary: r.summary, calls: 1 })
+  }
+  res.json({ days: CALLBACK_DAYS, count: byNumber.size, items: [...byNumber.values()] })
+})
+
+// « C'est fait » (done: true) ou « Remettre à rappeler » (done: false) pour un numéro.
+telephonyRouter.post('/a-rappeler/done', (req, res) => {
+  const key = numberKey(req.body?.number)
+  if (key.length < 6) return res.status(400).json({ error: 'Numéro invalide' })
+  const done = req.body?.done !== false
+  const ids = db
+    .prepare("SELECT id, from_number FROM calls WHERE team_id = ? AND direction = 'inbound' AND intervention_id IS NULL")
+    .all(req.caller.team_id)
+    .filter((c) => numberKey(c.from_number) === key)
+    .map((c) => c.id)
+  const mark = db.prepare('UPDATE calls SET callback_at = ? WHERE id = ?')
+  const at = done ? new Date().toISOString() : null
+  for (const id of ids) mark.run(at, id)
+  broadcast('call_update', {}, req.caller.team_id)
+  res.json({ ok: true, updated: ids.length })
+})
+
+// ----- Onglet « Statistiques » : activité des appels reçus -----
+const parisDayOf = (iso) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+// « 10 h » en français : on ne garde que les chiffres.
+const parisHourOf = (iso) => parseInt(new Date(iso).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hour12: false }), 10) % 24
+// 0 = lundi … 6 = dimanche
+const parisWeekdayOf = (iso) => (new Date(`${parisDayOf(iso)}T12:00:00Z`).getUTCDay() + 6) % 7
+
+telephonyRouter.get('/stats', (req, res) => {
+  const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30
+  const since = new Date(Date.now() - days * 86400000).toISOString()
+  const calls = db
+    .prepare("SELECT id, from_number, duration_seconds, started_at, intervention_id, callback_at FROM calls WHERE team_id = ? AND direction = 'inbound' AND started_at >= ? ORDER BY started_at")
+    .all(req.caller.team_id, since)
+
+  const byDay = new Map()
+  for (let i = days - 1; i >= 0; i--) byDay.set(parisDayOf(new Date(Date.now() - i * 86400000).toISOString()), { calls: 0, fiches: 0 })
+  const byHour = Array(24).fill(0)
+  const byWeekday = Array(7).fill(0)
+  const perNumber = new Map()
+  let withFiche = 0
+  let durationSum = 0
+  let durationN = 0
+  for (const c of calls) {
+    const day = byDay.get(parisDayOf(c.started_at))
+    if (day) {
+      day.calls += 1
+      if (c.intervention_id) day.fiches += 1
+    }
+    byHour[parisHourOf(c.started_at)] += 1
+    byWeekday[parisWeekdayOf(c.started_at)] += 1
+    if (c.intervention_id) withFiche += 1
+    if (c.duration_seconds) {
+      durationSum += c.duration_seconds
+      durationN += 1
+    }
+    const key = numberKey(c.from_number)
+    if (key.length >= 6) perNumber.set(key, (perNumber.get(key) ?? 0) + 1)
+  }
+  res.json({
+    days,
+    total: calls.length,
+    with_fiche: withFiche,
+    conversion: calls.length ? Math.round((withFiche / calls.length) * 1000) / 10 : null,
+    avg_duration_seconds: durationN ? Math.round(durationSum / durationN) : null,
+    total_duration_seconds: durationSum,
+    callers: perNumber.size,
+    repeat_callers: [...perNumber.values()].filter((n) => n >= 2).length,
+    to_callback: calls.filter((c) => !c.intervention_id && !c.callback_at && Date.now() - Date.parse(c.started_at) <= CALLBACK_DAYS * 86400000).length,
+    by_day: [...byDay.entries()].map(([date, v]) => ({ date, ...v })),
+    by_hour: byHour,
+    by_weekday: byWeekday,
+  })
 })
 
 // Résumé et transcription d'un appel (affichés repliés sur la fiche créée depuis l'appel).

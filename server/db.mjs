@@ -377,6 +377,8 @@ if (
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_reports_team ON intervention_reports (team_id, created_at)')
 ensureColumn('calls', 'analyzed_at', 'TEXT')
+// « Rappelé » : l'appel n'a pas donné de fiche et le client a été recontacté (onglet « À rappeler »).
+ensureColumn('calls', 'callback_at', 'TEXT')
 // Seconde écoute de l'appel (voir transcription.mjs), croisée par l'IA.
 ensureColumn('calls', 'transcription_alt', 'TEXT')
 ensureColumn('telephony_orders', 'last_pay_attempt_at', 'TEXT')

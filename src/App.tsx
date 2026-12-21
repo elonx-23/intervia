@@ -57,6 +57,7 @@ const Statistiques = React.lazy(() => import('@/pages/Statistiques'))
 const Dashboard = React.lazy(() => import('@/pages/admin/Dashboard'))
 const Clients = React.lazy(() => import('@/pages/admin/Clients'))
 const ClientDetail = React.lazy(() => import('@/pages/admin/ClientDetail'))
+const Villes = React.lazy(() => import('@/pages/admin/Villes'))
 const TelephonyHub = React.lazy(() => import('@/pages/telephony/TelephonyHub'))
 const Techniciens = React.lazy(() => import('@/pages/admin/Techniciens'))
 const DesktopDashboard = React.lazy(() => import('@/pages/admin/DesktopDashboard'))
@@ -127,6 +128,7 @@ function AppRoutes() {
                 <Route path="/techniciens" element={<Techniciens />} />
                 <Route path="/clients" element={<Clients />} />
                 <Route path="/clients/:key" element={<ClientDetail />} />
+                <Route path="/villes" element={<Villes />} />
                 <Route path="/telephonie" element={<TelephonyHub />} />
                 <Route path="/appels" element={<Navigate to="/telephonie" replace />} />
                 <Route path="/reglages/entreprise" element={<CompanySettings />} />

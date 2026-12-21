@@ -41,8 +41,12 @@ function CallCard({ call, hasOpenaiKey, onChanged }: { call: CallRecord; hasOpen
   }
 
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-2">
+    // Taille dynamique : deux cartes côte à côte ont toujours la même hauteur, celle de la plus
+    // longue des deux — si elles sont courtes toutes les deux, la rangée reste courte. Au-delà de
+    // 34 rem, le résumé et la transcription défilent dans la carte au lieu de l'agrandir, et
+    // « Rappeler » reste toujours en bas.
+    <Card className="max-h-[34rem]">
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             {call.direction === 'inbound' ? (
@@ -75,6 +79,7 @@ function CallCard({ call, hasOpenaiKey, onChanged }: { call: CallRecord; hasOpen
 
         {call.has_recording && session && <RecordingPlayer callId={call.id} sessionId={session.sessionId} />}
 
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain">
         {call.summary && (
           <div className="flex items-start gap-2 rounded-xl bg-secondary/40 p-3 text-sm">
             <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" />
@@ -120,8 +125,10 @@ function CallCard({ call, hasOpenaiKey, onChanged }: { call: CallRecord; hasOpen
           </div>
         )}
 
+        </div>
+
         {number && /^\+?\d[\d\s.]{5,}$/.test(number) && (
-          <div className="pt-1">
+          <div className="shrink-0 pt-1">
             <Button variant="outline" size="sm" asChild>
               <a href={`tel:${number}`}>
                 <Phone className="size-4" /> Rappeler
@@ -141,14 +148,19 @@ export function CallsPanel({ hasOpenaiKey, refreshKey }: { hasOpenaiKey: boolean
   const [calls, setCalls] = React.useState<CallRecord[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
+  const loaded = React.useRef(false)
   const load = React.useCallback(() => {
     if (!session) return
     listCalls(session.sessionId)
       .then((rows) => {
+        loaded.current = true
         setCalls(rows)
         setError(null)
       })
-      .catch((e) => setError(friendlyError(e, 'Erreur de chargement.')))
+      .catch((e) => {
+        // Une actualisation en direct qui échoue ne remplace pas la liste par une erreur.
+        if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
+      })
   }, [session])
 
   React.useEffect(() => {
@@ -158,7 +170,7 @@ export function CallsPanel({ hasOpenaiKey, refreshKey }: { hasOpenaiKey: boolean
   useLiveEvents(['call_update'], load)
 
   return (
-    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:items-start">
+    <div className="flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:items-stretch">
       {error && <p className="text-sm text-destructive lg:col-span-2">{error}</p>}
       {!calls && !error && <Loader className="py-8 lg:col-span-2" />}
       {calls && calls.length === 0 && <EmptyState label="Aucun appel pour l'instant" />}

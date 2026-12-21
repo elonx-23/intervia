@@ -5,6 +5,7 @@ import {
   FilePen,
   House,
   LogOut,
+  MapPin,
   Phone,
   Plus,
   QrCode,
@@ -68,6 +69,7 @@ function groupsFor(isAdmin: boolean): SidebarGroup[] {
         label: 'Gestion',
         items: [
           { to: '/clients', label: 'Clients', icon: Users, tone: SECTION_TONE.clients },
+          { to: '/villes', label: 'Villes', icon: MapPin, tone: 'green' },
           { to: '/techniciens', label: 'Techniciens', icon: UserCog, tone: SECTION_TONE.techniciens },
           { to: '/statistiques', label: 'Statistiques', icon: ChartColumnBig, tone: 'violet' },
         ],

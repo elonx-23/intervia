@@ -151,14 +151,18 @@ export default function Notifications() {
   const [push, setPush] = React.useState<PushState>(initialPushState)
   const [error, setError] = React.useState<string | null>(null)
 
+  // Une actualisation en direct qui échoue (réseau coupé un instant) ne montre pas d'erreur :
+  // seulement si la liste n'a jamais pu se charger.
+  const loaded = React.useRef(false)
   const load = React.useCallback(async () => {
     if (!session) return
     try {
       const list = await listNotifications(session.sessionId)
+      loaded.current = true
       setItems(list)
       setAppBadge(list.filter((n) => !n.read_at).length)
     } catch (e) {
-      setError(friendlyError(e, 'Erreur de chargement.'))
+      if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
     }
   }, [session])
 

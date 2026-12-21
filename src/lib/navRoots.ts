@@ -23,6 +23,7 @@ export const DESKTOP_SIDEBAR_ROOTS = [
   '/factures',
   '/paiements',
   '/clients',
+  '/villes',
   '/techniciens',
   '/statistiques',
   '/notifications',

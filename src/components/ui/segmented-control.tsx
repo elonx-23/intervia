@@ -6,6 +6,9 @@ interface SegmentedControlOption<T extends string> {
   value: T
   label: string
   icon?: LucideIcon
+  // Petit compteur rond à droite du libellé (ex. nombre de clients à rappeler) : le libellé
+  // reste sur une seule ligne, le nombre ne s'y colle pas.
+  badge?: number
   // Classes optionnelles pour teinter cet onglet quand il est actif (pastille
   // + texte + icône) — non fourni, il garde le rendu neutre par défaut.
   activeBg?: string
@@ -19,11 +22,14 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   className,
+  compact = false,
 }: {
   options: SegmentedControlOption<T>[]
   value: T
   onChange: (value: T) => void
   className?: string
+  // Libellés un peu plus petits (3 onglets ou plus sur un écran de téléphone).
+  compact?: boolean
 }) {
   const index = Math.max(
     0,
@@ -55,12 +61,23 @@ export function SegmentedControl<T extends string>({
             type="button"
             onClick={() => onChange(o.value)}
             className={cn(
-              'relative z-10 flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-sm font-medium transition-colors duration-200',
+              'relative z-10 flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-1 py-1.5 font-medium whitespace-nowrap transition-colors duration-200',
+              compact ? 'text-[13px] sm:text-sm' : 'text-sm',
               isActive ? (o.activeText ?? 'text-foreground') : 'text-muted-foreground',
             )}
           >
             {Icon && <Icon className="size-3.5" />}
-            {o.label}
+            <span className="truncate">{o.label}</span>
+            {o.badge ? (
+              <span
+                className={cn(
+                  'flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-[11px] leading-none font-semibold tabular-nums',
+                  isActive ? 'bg-primary text-primary-foreground' : 'bg-foreground/10 text-foreground',
+                )}
+              >
+                {o.badge > 99 ? '99+' : o.badge}
+              </span>
+            ) : null}
           </button>
         )
       })}

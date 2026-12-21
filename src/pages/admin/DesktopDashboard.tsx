@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, ClipboardList, Euro, FileCheck, PhoneIncoming, TrendingUp, Wallet } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ClipboardList, Euro, FileCheck, PhoneIncoming, TrendingUp } from 'lucide-react'
 import * as React from 'react'
 import { Link } from 'react-router-dom'
 
@@ -19,7 +19,7 @@ import { kindOf } from '@/pages/Notifications'
 
 // ---------- Les indicateurs (cartes du haut + grande courbe) ----------
 
-type MetricKey = 'ca' | 'encaisse' | 'interventions' | 'terminees' | 'signes'
+type MetricKey = 'ca' | 'interventions' | 'terminees' | 'signes'
 
 const METRICS: Record<
   MetricKey,
@@ -29,18 +29,17 @@ const METRICS: Record<
     icon: typeof Euro
     tone: string
     series: keyof DayPoint
-    figure: 'ca' | 'encaisse' | 'interventions' | 'terminees' | 'devis_signes'
+    figure: 'ca' | 'interventions' | 'terminees' | 'devis_signes'
     format: (n: number) => string
     axis: (n: number) => string
   }
 > = {
-  ca: { label: 'CA facturé', title: "Chiffre d'affaires facturé", icon: Euro, tone: TONE_ICON.amber, series: 'ca', figure: 'ca', format: euro, axis: compactEuro },
-  encaisse: { label: 'Encaissé', title: 'Montant encaissé', icon: Wallet, tone: TONE_ICON.green, series: 'encaisse', figure: 'encaisse', format: euro, axis: compactEuro },
+  ca: { label: 'CA acquitté', title: "Chiffre d'affaires (factures acquittées)", icon: Euro, tone: TONE_ICON.amber, series: 'ca', figure: 'ca', format: euro, axis: compactEuro },
   interventions: { label: 'Interventions', title: 'Interventions reçues', icon: ClipboardList, tone: TONE_ICON.blue, series: 'interventions', figure: 'interventions', format: integer, axis: (n) => integer(n) },
   terminees: { label: 'Terminées', title: 'Interventions terminées', icon: CheckCircle2, tone: TONE_ICON.cyan, series: 'terminees', figure: 'terminees', format: integer, axis: (n) => integer(n) },
   signes: { label: 'Devis signés', title: 'Devis signés', icon: FileCheck, tone: TONE_ICON.violet, series: 'signes', figure: 'devis_signes', format: integer, axis: (n) => integer(n) },
 }
-const METRIC_ORDER: MetricKey[] = ['ca', 'encaisse', 'interventions', 'terminees', 'signes']
+const METRIC_ORDER: MetricKey[] = ['ca', 'interventions', 'terminees', 'signes']
 
 // ---------- Données en direct ----------
 
@@ -501,7 +500,7 @@ export default function DesktopDashboard() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             {METRIC_ORDER.map((key) => {
               const m = METRICS[key]
               return (

@@ -36,6 +36,39 @@ function matchesSearch(i: Intervention, query: string) {
   return haystack.includes(q)
 }
 
+// Jour de Paris (« AAAA-MM-JJ ») d'un instant : une fiche reçue à 0 h 30 compte pour ce
+// jour-là, pas pour la veille en heure UTC.
+const parisDay = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+
+function dayLabel(day: string) {
+  const today = parisDay(new Date().toISOString())
+  const yesterday = parisDay(new Date(Date.now() - 86400000).toISOString())
+  if (day === today) return "Aujourd'hui"
+  if (day === yesterday) return 'Hier'
+  const date = new Date(`${day}T12:00:00`)
+  const text = date.toLocaleDateString('fr-FR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
+  })
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+// Fiches regroupées par jour de réception, du plus récent au plus ancien (et, dans un jour,
+// la dernière reçue en premier).
+function groupByDay(list: Intervention[]) {
+  const sorted = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const groups: Array<{ day: string; items: Intervention[] }> = []
+  for (const i of sorted) {
+    const day = parisDay(i.created_at)
+    const last = groups[groups.length - 1]
+    if (last && last.day === day) last.items.push(i)
+    else groups.push({ day, items: [i] })
+  }
+  return groups
+}
+
 
 
 export default function Interventions() {
@@ -107,6 +140,7 @@ export default function Interventions() {
   const searched = interventions?.filter((i) => matchesSearch(i, search)) ?? []
   const count = (t: InterventionStage) => searched.filter((i) => i.stage === t).length
   const filtered = tab === 'toutes' ? searched : searched.filter((i) => i.stage === tab)
+  const days = React.useMemo(() => groupByDay(filtered), [filtered])
   const TABS: Array<{ value: 'toutes' | InterventionStage; label: string }> = [
     { value: 'toutes', label: `Toutes (${searched.length})` },
     { value: 'a_envoyer', label: `À envoyer (${count('a_envoyer')})` },
@@ -182,14 +216,26 @@ export default function Interventions() {
         )}
 
         <SwipeToDeleteGroup>
-          <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-2 lg:gap-3 xl:grid-cols-3">
-            {filtered.map((i) => {
-              return (
-                <SwipeToDelete key={i.id} id={i.id} onDelete={() => removeIntervention(i)} disabled={!isAdmin}>
-                  <WorkOrderCard intervention={i} />
-                </SwipeToDelete>
-              )
-            })}
+          {/* Un bloc par jour, séparés par un titre et un trait. */}
+          <div className="flex flex-col gap-6">
+            {days.map((g) => (
+              <section key={g.day} className="flex flex-col gap-3" aria-label={dayLabel(g.day)}>
+                <div className="flex items-center gap-3">
+                  <h3 className="text-sm font-semibold tracking-tight whitespace-nowrap">{dayLabel(g.day)}</h3>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {g.items.length} fiche{g.items.length > 1 ? 's' : ''}
+                  </span>
+                  <div className="h-px flex-1 bg-border" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-2 lg:gap-3 xl:grid-cols-3">
+                  {g.items.map((i) => (
+                    <SwipeToDelete key={i.id} id={i.id} onDelete={() => removeIntervention(i)} disabled={!isAdmin}>
+                      <WorkOrderCard intervention={i} />
+                    </SwipeToDelete>
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
         </SwipeToDeleteGroup>
       </div>

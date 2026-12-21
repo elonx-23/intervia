@@ -117,8 +117,8 @@ async function runAutoRelances() {
         }),
         attachments: [{ filename: `${doc.number}.pdf`, content: pdfBuffer }],
       })
-      finishEmail(emailId)
       db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(now(), doc.id)
+      finishEmail(emailId) // prévient les écrans ouverts (après la mise à jour du compteur)
       insertNotification(
         'admin',
         null,

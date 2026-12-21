@@ -1,4 +1,4 @@
-import { Hash, Loader2, PhoneCall, RefreshCw, Settings2 } from 'lucide-react'
+import { Hash, Loader2, RefreshCw, Settings2 } from 'lucide-react'
 import * as React from 'react'
 import { useSearchParams } from 'react-router-dom'
 
@@ -7,21 +7,24 @@ import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
-import { formatPhone, getTelephonyStatus, syncCalls, type TelephonyStatus } from '@/lib/telephony'
+import { formatPhone, getCallbacks, getTelephonyStatus, syncCalls, type TelephonyStatus } from '@/lib/telephony'
 
+import { CallbacksPanel } from './CallbacksPanel'
+import { CallStatsPanel } from './CallStatsPanel'
 import { CallsPanel } from './CallsPanel'
 import { NumbersPanel } from './NumbersPanel'
 import { SettingsPanel } from './SettingsPanel'
 
-type Tab = 'appels' | 'numeros' | 'reglages'
+type Tab = 'appels' | 'rappeler' | 'stats' | 'numeros' | 'reglages'
 
-// L'espace Téléphonie, à part du reste de l'app : les appels reçus sur les
-// numéros 01 (écoute, transcription, fiche créée toute seule), l'achat et la
-// gestion des numéros, et les réglages (téléphones, enregistrement, titulaire).
-// L'onglet actif vit dans l'URL (?onglet=…) pour qu'un lien ou un retour
-// arrière ramène au bon endroit.
+// L'espace Téléphonie, à part du reste de l'app : les appels reçus sur les numéros 01 (écoute,
+// transcription, fiche créée toute seule), les clients à rappeler, les statistiques d'appels.
+// L'achat des numéros et les réglages (téléphones, enregistrement, titulaire) se font rarement :
+// ils sont derrière le bouton « Configuration », pas dans les onglets du quotidien.
+// L'onglet actif vit dans l'URL (?onglet=…) pour qu'un lien ou un retour arrière ramène au bon endroit.
 export default function TelephonyHub() {
   const { session } = useAuth()
   const [params, setParams] = useSearchParams()
@@ -29,9 +32,11 @@ export default function TelephonyHub() {
   const [error, setError] = React.useState<string | null>(null)
   const [refreshing, setRefreshing] = React.useState(false)
   const [refreshKey, setRefreshKey] = React.useState(0)
+  const [callbackCount, setCallbackCount] = React.useState<number | null>(null)
 
   const raw = params.get('onglet')
-  const tab: Tab = raw === 'numeros' || raw === 'reglages' ? raw : 'appels'
+  const tab: Tab = raw === 'rappeler' || raw === 'stats' || raw === 'numeros' || raw === 'reglages' ? raw : 'appels'
+  const inConfig = tab === 'numeros' || tab === 'reglages'
 
   const loadStatus = React.useCallback(() => {
     if (!session) return
@@ -43,6 +48,18 @@ export default function TelephonyHub() {
   React.useEffect(() => {
     loadStatus()
   }, [loadStatus])
+
+  // Nombre de clients à rappeler, pour l'onglet : suit les appels en direct.
+  const loadCount = React.useCallback(() => {
+    if (!session) return
+    getCallbacks(session.sessionId)
+      .then((d) => setCallbackCount(d.count))
+      .catch(() => {})
+  }, [session])
+  React.useEffect(() => {
+    loadCount()
+  }, [loadCount, refreshKey])
+  useLiveEvents(['call_update'], loadCount)
 
   const refresh = async () => {
     if (!session) return
@@ -58,21 +75,44 @@ export default function TelephonyHub() {
     }
   }
 
-  const go = (t: Tab) => setParams({ onglet: t }, { replace: true })
+  const go = (t: Tab) => setParams(t === 'appels' ? {} : { onglet: t }, { replace: true })
 
   return (
     <Page title="Téléphonie">
       <div className="flex flex-col gap-4">
-        <SegmentedControl<Tab>
-          className="lg:max-w-xl"
-          value={tab}
-          onChange={go}
-          options={[
-            { value: 'appels', label: 'Appels', icon: PhoneCall },
-            { value: 'numeros', label: 'Numéros', icon: Hash },
-            { value: 'reglages', label: 'Réglages', icon: Settings2 },
-          ]}
-        />
+        {inConfig ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="outline" size="sm" onClick={() => go('appels')}>
+              ← Retour aux appels
+            </Button>
+            <SegmentedControl<Tab>
+              className="min-w-0 flex-1 lg:max-w-sm"
+              value={tab}
+              onChange={go}
+              options={[
+                { value: 'numeros', label: 'Numéros', icon: Hash },
+                { value: 'reglages', label: 'Réglages', icon: Settings2 },
+              ]}
+            />
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <SegmentedControl<Tab>
+              className="min-w-0 flex-1 lg:max-w-xl"
+              value={tab}
+              onChange={go}
+              compact
+              options={[
+                { value: 'appels', label: 'Appels' },
+                { value: 'rappeler', label: 'À rappeler', badge: callbackCount ?? undefined },
+                { value: 'stats', label: 'Stats' },
+              ]}
+            />
+            <Button variant="outline" size="icon" onClick={() => go('numeros')} aria-label="Configuration de la téléphonie" title="Configuration : numéros et réglages">
+              <Settings2 className="size-4" />
+            </Button>
+          </div>
+        )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!status && !error && <Loader className="py-8" />}
@@ -119,6 +159,9 @@ export default function TelephonyHub() {
             <CallsPanel hasOpenaiKey={status.hasOpenaiKey} refreshKey={refreshKey} />
           </>
         )}
+
+        {status && tab === 'rappeler' && <CallbacksPanel refreshKey={refreshKey} onChanged={loadCount} />}
+        {status && tab === 'stats' && <CallStatsPanel refreshKey={refreshKey} />}
 
         {status && tab === 'numeros' && <NumbersPanel refreshKey={refreshKey} onOpenSettings={() => go('reglages')} onChanged={loadStatus} />}
         {status && tab === 'reglages' && <SettingsPanel onSaved={loadStatus} />}

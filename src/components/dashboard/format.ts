@@ -53,13 +53,12 @@ export function bucketDays(points: DayPoint[], size: number): DayPoint[] {
         (acc, p) => ({
           date: acc.date,
           ca: acc.ca + p.ca,
-          encaisse: acc.encaisse + p.encaisse,
           interventions: acc.interventions + p.interventions,
           terminees: acc.terminees + p.terminees,
           devis: acc.devis + p.devis,
           signes: acc.signes + p.signes,
         }),
-        { ...chunk[0], ca: 0, encaisse: 0, interventions: 0, terminees: 0, devis: 0, signes: 0 },
+        { ...chunk[0], ca: 0, interventions: 0, terminees: 0, devis: 0, signes: 0 },
       ),
     )
   }

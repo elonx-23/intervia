@@ -13,6 +13,7 @@ function assignmentText(name, trade, address) {
   return `${who} a besoin d'${what}${address ? ` au ${address}` : ''}.`
 }
 import { broadcast } from '../events.mjs'
+import { matchUnlinkedDocuments } from '../documentMatch.mjs'
 
 export const interventionsRouter = Router()
 interventionsRouter.use(requireAuth)
@@ -72,6 +73,8 @@ function withStages(teamId, rows) {
     )
     .all(teamId)
   const byIntervention = new Set(factures.map((f) => f.intervention_id).filter(Boolean))
+  // Devis/factures faits sans lien avec la fiche mais au même nom et à la même adresse : comptés aussi.
+  for (const { interventionId, kind } of matchUnlinkedDocuments(teamId).values()) (kind === 'devis' ? devis : byIntervention).add(interventionId)
 
   return rows.map((i) => {
     const phone = digits(i.phone)

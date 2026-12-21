@@ -4,7 +4,6 @@ import { apiFetch } from '@/lib/api'
 export interface DayPoint {
   date: string
   ca: number
-  encaisse: number
   interventions: number
   terminees: number
   devis: number
@@ -14,7 +13,6 @@ export interface DayPoint {
 // Les chiffres d'une période (mêmes règles que les statistiques admin).
 export interface PeriodFigures {
   ca: number
-  encaisse: number
   interventions: number
   terminees: number
   nb_factures: number

@@ -236,7 +236,7 @@ function SendDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Plein écran sur téléphone (plus de place pour lire et choisir), fenêtre sur grand écran. */}
       <CenteredDialogContent
-        className="top-0 left-0 flex h-[100dvh] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-y-auto rounded-none border-0 px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:top-1/2 sm:left-1/2 sm:h-auto sm:max-h-[92dvh] sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-6"
+        className="top-0 flex h-[100dvh] max-h-none w-full max-w-none translate-y-0 flex-col gap-4 overflow-y-auto rounded-none border-0 px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-0 sm:top-1/2 sm:h-auto sm:max-h-[92dvh] sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-y-1/2 sm:rounded-3xl sm:p-6 sm:pb-0"
         style={{ backgroundColor: 'var(--background)', backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
         showCloseButton={false}
       >
@@ -572,7 +572,7 @@ function SendDialog({
 
             {error && <p className="text-sm text-destructive">{error}</p>}
 
-            <DialogFooter className="sticky bottom-0 -mx-4 flex-row gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur sm:-mx-1 sm:px-1">
+            <DialogFooter className="sticky bottom-0 -mx-4 flex-row gap-2 border-t border-border/70 bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:-mx-1 sm:px-1 sm:pb-4">
               <Button variant="outline" size="lg" className="flex-1 sm:flex-none" onClick={() => onOpenChange(false)}>
                 Annuler
               </Button>

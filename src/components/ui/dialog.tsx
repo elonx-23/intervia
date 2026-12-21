@@ -33,6 +33,12 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   )
 }
 
+// Centrage horizontal par marges automatiques (inset-x-0 + mx-auto), à toutes les tailles
+// d'écran, pas par left-1/2 + décalage de moitié de largeur : ce dernier se retrouvait
+// annulé (left remis à « auto » par lg:inset-x-auto) et la fenêtre partait sur le côté.
+// Ne plus jamais remettre left/right/translate-x sur ces fenêtres.
+// grid-cols-1 : un champ plus large que l'écran (date iOS…) ne peut pas élargir la feuille.
+//
 // Feuille modale façon iOS : glisse depuis le bas, coins arrondis en haut
 // uniquement, poignée de glisser-déposer décorative (la fermeture réelle se
 // fait via le bouton X ou un tap sur l'arrière-plan — pas de geste de swipe).
@@ -48,9 +54,9 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'glass-strong fixed inset-x-0 bottom-0 left-1/2 z-50 grid max-h-[85dvh] w-full max-w-md -translate-x-1/2 gap-4 overflow-y-auto rounded-t-[2rem] rounded-b-none border-b-0 p-6 pt-3 duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+          'glass-strong fixed inset-x-0 bottom-0 z-50 mx-auto grid max-h-[85dvh] w-full max-w-md grid-cols-1 gap-4 overflow-x-hidden overflow-y-auto rounded-t-[2rem] rounded-b-none border-b-0 p-6 pt-3 duration-300 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
           // PC : une fenêtre centrée à l'écran plutôt qu'une feuille collée en bas.
-          'lg:inset-x-auto lg:top-1/2 lg:bottom-auto lg:max-w-lg lg:-translate-y-1/2 lg:rounded-3xl lg:border-b lg:p-6 lg:data-[state=closed]:slide-out-to-bottom-0 lg:data-[state=open]:slide-in-from-bottom-0 lg:data-[state=closed]:zoom-out-95 lg:data-[state=open]:zoom-in-95',
+          'lg:top-1/2 lg:bottom-auto lg:max-w-lg lg:-translate-y-1/2 lg:rounded-3xl lg:border-b lg:p-6 lg:data-[state=closed]:slide-out-to-bottom-0 lg:data-[state=open]:slide-in-from-bottom-0 lg:data-[state=closed]:zoom-out-95 lg:data-[state=open]:zoom-in-95',
           className,
         )}
         style={{
@@ -88,7 +94,7 @@ function CenteredDialogContent({
       <DialogPrimitive.Content
         data-slot="centered-dialog-content"
         className={cn(
-          'glass-strong fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 gap-4 rounded-3xl p-6 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
+          'glass-strong fixed inset-x-0 top-1/2 z-50 mx-auto grid w-[calc(100%-2rem)] max-w-sm -translate-y-1/2 grid-cols-1 gap-4 overflow-x-hidden rounded-3xl p-6 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
           className,
         )}
         style={{ '--elevation-shadow': '0 24px 60px -12px rgba(0,0,0,0.4)' } as React.CSSProperties}

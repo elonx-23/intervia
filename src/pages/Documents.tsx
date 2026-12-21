@@ -1,4 +1,4 @@
-import { ClipboardList, FileText, ReceiptEuro, Search, X } from 'lucide-react'
+import { ClipboardList, Clock, FileText, MapPin, ReceiptEuro, Search, X } from 'lucide-react'
 import * as React from 'react'
 import { Link } from 'react-router-dom'
 
@@ -361,6 +361,12 @@ function DocumentRow({
     )
   }
 
+  // Bulle d'information : jour et heure de création (heure de Paris) + ville.
+  const created = new Date(d.created_at)
+  const dateText = created.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
+  const timeText = created.toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' })
+  const city = d.city?.trim() || null
+
   let statusLine: { text: string; tone: 'success' | 'muted' } | null = null
   if (d.kind === 'devis') {
     if (d.status === 'signe' && d.signed_at) {
@@ -382,7 +388,7 @@ function DocumentRow({
         to={`/${d.kind === 'devis' ? 'devis' : 'factures'}/${d.id}/modifier`}
         className={`liquid flex min-h-[4.25rem] items-center justify-between gap-3 border-b border-border/50 px-3 py-3 last:border-b-0 lg:px-5 lg:pr-16 ${alt ? 'bg-secondary dark:bg-secondary/70' : 'bg-card'}`}
       >
-        <div className="flex min-w-0 items-center gap-3 lg:flex-1">
+        <div className="flex min-w-0 items-center gap-3 lg:flex-1 2xl:w-72 2xl:flex-none">
           <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${TONE_ICON[documentTone(d.kind, d.status)]}`}>
             {d.kind === 'devis' ? <FileText className="size-[18px]" /> : <ReceiptEuro className="size-[18px]" />}
           </span>
@@ -391,6 +397,8 @@ function DocumentRow({
             <p className="truncate text-xs text-muted-foreground">
               {d.number}
               <span className="lg:hidden">{statusLine ? ` · ${statusLine.text}` : ''}</span>
+              {/* Écran moyen ou téléphone : la bulle n'a pas la place, son contenu passe ici. */}
+              <span className="2xl:hidden">{` · ${dateText} ${timeText}${city ? ` · ${city}` : ''}`}</span>
             </p>
           </div>
         </div>
@@ -398,7 +406,18 @@ function DocumentRow({
         <p className={`hidden w-56 shrink-0 text-sm lg:block ${statusLine?.tone === 'success' ? 'text-success' : 'text-muted-foreground'}`}>
           {statusLine?.text ?? ''}
         </p>
-        <div className="flex shrink-0 flex-col items-end gap-1 lg:flex-row lg:items-center lg:gap-6">
+        {/* Grand écran : juste après le statut, la même information dans une bulle de taille fixe (toutes identiques). */}
+        <div className="hidden h-11 w-44 shrink-0 flex-col justify-center gap-0.5 rounded-2xl bg-foreground/[0.06] px-3 text-xs 2xl:flex dark:bg-foreground/10">
+          <span className="flex items-center gap-1.5 tabular-nums text-foreground">
+            <Clock className="size-3 shrink-0 text-muted-foreground" />
+            {dateText} · {timeText}
+          </span>
+          <span className={`flex items-center gap-1.5 truncate ${city ? 'text-foreground' : 'text-muted-foreground/60'}`}>
+            <MapPin className="size-3 shrink-0 text-muted-foreground" />
+            <span className="truncate">{city ?? '—'}</span>
+          </span>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1 lg:flex-row lg:items-center lg:gap-6 2xl:ml-auto">
           <p className="text-[15px] font-bold lg:w-28 lg:text-right">{ttc.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €</p>
           <Badge variant={documentTone(d.kind, d.status)} className="lg:w-24 lg:justify-center">
             {d.kind === 'devis'

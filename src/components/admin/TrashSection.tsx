@@ -30,11 +30,18 @@ export function TrashSection() {
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  const loaded = React.useRef(false)
   const load = React.useCallback(() => {
     if (!session) return
     listTrash(session.sessionId)
-      .then(setTrash)
-      .catch((e) => setError(friendlyError(e, 'Erreur de chargement de la corbeille.')))
+      .then((list) => {
+        loaded.current = true
+        setTrash(list)
+      })
+      .catch((e) => {
+        // Une actualisation en direct qui échoue ne remplace pas la liste par une erreur.
+        if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement de la corbeille.'))
+      })
   }, [session])
 
   React.useEffect(() => {

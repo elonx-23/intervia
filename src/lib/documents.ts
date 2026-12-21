@@ -77,6 +77,8 @@ export interface PseDocument {
   paid_at: string | null
   payment_method: string | null
   source_devis_id: string | null
+  // Sur la fiche d'une intervention : document pas relié à la fiche, rapproché d'après le même nom et la même adresse.
+  auto_matched?: boolean
   relance_count: number
   last_relance_at: string | null
   created_by: string | null
@@ -104,6 +106,30 @@ export interface DocumentInput {
   discountType?: DiscountType
   discountValue?: number
   photosBefore: string[]
+}
+
+// Ce que l'utilisateur peut modifier dans un document (hors statut, signature, paiement…) :
+// sert à savoir si un autre appareil a changé le contenu pendant que l'écran est ouvert.
+export function editableContent(d: PseDocument) {
+  return JSON.stringify([
+    d.items,
+    d.client_first_name,
+    d.client_last_name,
+    d.phone,
+    d.address,
+    d.postal_code,
+    d.city,
+    d.email,
+    d.notes,
+    d.vat_rate,
+    d.issue_date,
+    d.validity_date,
+    d.due_date,
+    d.discount_type,
+    d.discount_value,
+    d.photos_before,
+    d.photos_after,
+  ])
 }
 
 export function itemsTotalHT(items: DocumentItem[]) {

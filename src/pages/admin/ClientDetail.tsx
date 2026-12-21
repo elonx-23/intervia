@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { useAuth } from '@/lib/auth'
+import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { listClients, type ClientSummary } from '@/lib/clients'
 import {
   DEVIS_STATUS_LABELS,
@@ -47,23 +48,35 @@ export default function ClientDetail() {
   const [documents, setDocuments] = React.useState<PseDocument[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
 
-  React.useEffect(() => {
+  // Une actualisation en direct qui échoue ne remplace jamais la fiche par une erreur :
+  // l'erreur n'est montrée que si la fiche n'a jamais pu se charger.
+  const loaded = React.useRef(false)
+  const load = React.useCallback(() => {
     if (!session || !key) return
     const decoded = decodeURIComponent(key)
     Promise.all([listClients(session.sessionId), listDocuments(session.sessionId, 'devis'), listDocuments(session.sessionId, 'facture')])
       .then(([clients, devis, factures]) => {
         const found = clients.find((c) => c.key === decoded)
         if (!found) {
-          setError('Client introuvable.')
+          if (!loaded.current) setError('Client introuvable.')
           return
         }
+        loaded.current = true
         setClient(found)
         const all = [...devis, ...factures].filter((d) => matches(d, found))
         all.sort((a, b) => (a.issue_date < b.issue_date ? 1 : -1))
         setDocuments(all)
       })
-      .catch((e) => setError(friendlyError(e, 'Erreur de chargement.')))
+      .catch((e) => {
+        if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
+      })
   }, [session, key])
+  React.useEffect(() => {
+    loaded.current = false
+    load()
+  }, [load])
+  // Un devis signé, une facture payée : l'historique du client se met à jour tout seul.
+  useLiveEvents(['documents_changed', 'interventions_changed'], load)
 
   if (error) {
     return (

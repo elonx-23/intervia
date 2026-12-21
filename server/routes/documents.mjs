@@ -20,6 +20,7 @@ import {
   trackingPixel,
 } from '../emailTracking.mjs'
 import { broadcast } from '../events.mjs'
+import { matchUnlinkedDocuments } from '../documentMatch.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { wrapEmail, ctaButton, payButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
 import { paymentLinkForDocument } from '../paymentLinks.mjs'
@@ -377,21 +378,27 @@ documentsRouter.get('/:id/emails', (req, res) => {
 
 documentsRouter.get('/', (req, res) => {
   const kind = req.query.kind === 'facture' ? 'facture' : 'devis'
+  // La liste affiche la ville de chaque document : la sienne, sinon celle de sa fiche
+  // (la plupart des devis/factures n'ont pas de ville propre mais viennent d'une fiche).
   const rows =
     req.caller.role === 'admin'
       ? db
-          .prepare('SELECT * FROM documents WHERE kind = ? AND team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
+          .prepare(
+            `SELECT d.*, COALESCE(NULLIF(d.city, ''), i.city) AS list_city FROM documents d
+             LEFT JOIN interventions i ON i.id = d.intervention_id
+             WHERE d.kind = ? AND d.team_id = ? AND d.deleted_at IS NULL ORDER BY d.created_at DESC`,
+          )
           .all(kind, req.caller.team_id)
       : db
           .prepare(
-            `SELECT d.* FROM documents d
+            `SELECT d.*, COALESCE(NULLIF(d.city, ''), i.city) AS list_city FROM documents d
              LEFT JOIN interventions i ON i.id = d.intervention_id
              WHERE d.kind = ? AND d.team_id = ? AND d.deleted_at IS NULL
                AND (d.created_by = ? OR i.technicien_id = ? OR d.technicien_id = ?)
              ORDER BY d.created_at DESC`,
           )
           .all(kind, req.caller.team_id, req.sessionId, req.caller.technicien_id, req.caller.technicien_id)
-  res.json(rows.map(toListApi))
+  res.json(rows.map(({ list_city: city, ...row }) => toListApi({ ...row, city: city || row.city })))
 })
 
 documentsRouter.get('/unpaid', (req, res) => {
@@ -429,7 +436,17 @@ documentsRouter.get('/by-intervention/:interventionId', (req, res) => {
   const rows = db
     .prepare('SELECT * FROM documents WHERE intervention_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
     .all(req.params.interventionId)
-  res.json(rows.map(toListApi))
+
+  // Devis/factures faits sans passer par la fiche (un technicien les crée de son côté) : rapprochés
+  // d'après le même nom de client et la même adresse. Marqués « auto_matched » pour que l'écran le dise.
+  const matched = matchUnlinkedDocuments(req.caller.team_id)
+  const extra = [...matched.entries()]
+    .filter(([, m]) => m.interventionId === req.params.interventionId)
+    .map(([docId]) => db.prepare('SELECT * FROM documents WHERE id = ? AND deleted_at IS NULL').get(docId))
+    .filter((d) => d && canAccess(req.caller, req.sessionId, d))
+    .map((d) => ({ ...d, auto_matched: true }))
+
+  res.json([...rows, ...extra].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(({ auto_matched, ...d }) => ({ ...toListApi(d), ...(auto_matched ? { auto_matched: true } : {}) })))
 })
 
 // Regroupe tous les devis/factures par client (téléphone comme identifiant
@@ -702,6 +719,8 @@ documentsRouter.patch('/:id', (req, res) => {
     req.params.id,
   )
 
+  // Les autres appareils (liste des devis/factures, fiche client, tableaux de bord…) se mettent à jour.
+  broadcast('documents_changed', {}, existing.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
 })
 
