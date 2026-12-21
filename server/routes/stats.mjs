@@ -896,10 +896,35 @@ statsRouter.get('/releve', (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
-  const rows = db
+  const { technicien_id: technicienId, team_id: teamId } = req.caller
+  const [start, end] = bounds(from, to)
+  const done = db
     .prepare(
       `SELECT * FROM interventions WHERE technicien_id = ? AND team_id = ? AND status IN ${DONE} AND ${DONE_AT} >= ? AND ${DONE_AT} < ? ORDER BY ${DONE_AT} ASC`,
     )
-    .all(req.caller.technicien_id, req.caller.team_id, ...bounds(from, to))
-  res.json(rows.map((r) => ({ ...r, photos: JSON.parse(r.photos) })))
+    .all(technicienId, teamId, start, end)
+
+  // Les montants du relevé sont ceux des factures ACQUITTÉES dans la période, comme le chiffre d'affaires affiché :
+  // jamais le prix annoncé au client, qui gonflerait le total.
+  const ficheById = db.prepare('SELECT * FROM interventions WHERE id = ? AND team_id = ?')
+  const paid = new Map() // fiche → { fiche, total }
+  const withoutFiche = []
+  for (const f of technicienPaidInvoices(technicienId, teamId, start, end)) {
+    const fiche = f.intervention_id ? ficheById.get(f.intervention_id, teamId) : null
+    if (!fiche) withoutFiche.push(f)
+    else paid.set(fiche.id, { fiche, total: (paid.get(fiche.id)?.total ?? 0) + totalTTC(f) })
+  }
+  const listed = new Set(done.map((r) => r.id))
+  // Fiches payées pendant la période mais terminées avant : elles comptent aussi.
+  const fiches = [...done, ...[...paid.values()].map((p) => p.fiche).filter((r) => !listed.has(r.id))]
+  const line = (r, amount) => ({
+    id: r.id,
+    reference: r.reference ?? r.number,
+    client_first_name: r.client_first_name,
+    client_last_name: r.client_last_name,
+    intervention_type: r.intervention_type ?? '',
+    status: r.reference ? r.status : 'facturee',
+    paid_ttc: amount === null ? null : cents(amount),
+  })
+  res.json([...fiches.map((r) => line(r, paid.get(r.id)?.total ?? null)), ...withoutFiche.map((f) => line(f, totalTTC(f)))])
 })

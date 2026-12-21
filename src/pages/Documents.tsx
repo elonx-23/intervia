@@ -58,6 +58,8 @@ function matchesFactureFilter(d: PseDocument, filter: FactureFilter) {
 // temps de la session de l'app, pour un affichage immédiat au retour.
 const listCache = new Map<string, { docs: PseDocument[]; reports: Report[] }>()
 
+const euros = (n: number) => `${n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+
 export function Documents({ kind }: { kind: DocumentKind }) {
   const { session } = useAuth()
   const isDesktop = useIsDesktop()
@@ -184,11 +186,10 @@ export function Documents({ kind }: { kind: DocumentKind }) {
 
   type Entry = { type: 'facture'; doc: PseDocument; date: string } | { type: 'rapport'; report: Report; date: string }
 
-  // Regroupées par année (la plus récente en premier), avec le total TTC de
-  // chaque groupe affiché dans son en-tête — comme un relevé comptable. Les
-  // rapports (kind === 'facture' uniquement) sont mélangés dans les mêmes
-  // groupes, triés avec le reste, mais jamais comptés dans le total (aucun
-  // montant associé).
+  // Regroupées par année (la plus récente en premier). En-tête des factures : le total des factures ACQUITTÉES
+  // seulement (le reste à acquitter n'est affiché que sous le filtre « À payer », et annoncé comme tel). En-tête des
+  // devis : leur nombre, un devis n'étant pas de l'argent encaissé. Les rapports (kind === 'facture' uniquement) sont
+  // mélangés dans les mêmes groupes, triés avec le reste, sans montant.
   const groups = React.useMemo(() => {
     if (!filtered) return []
     const entries: Entry[] = [
@@ -203,14 +204,12 @@ export function Documents({ kind }: { kind: DocumentKind }) {
     }
     return Array.from(byYear.entries())
       .sort((a, b) => b[0].localeCompare(a[0]))
-      .map(([year, items]) => ({
-        year,
-        items: items.sort((a, b) => b.date.localeCompare(a.date)),
-        total: items.reduce(
-          (sum, e) => sum + (e.type === 'facture' ? totalTTC(e.doc.items, e.doc.vat_rate, e.doc.discount_type, e.doc.discount_value) : 0),
-          0,
-        ),
-      }))
+      .map(([year, items]) => {
+        const docs = items.flatMap((e) => (e.type === 'facture' ? [e.doc] : []))
+        const sum = (status: string) =>
+          docs.filter((d) => d.status === status).reduce((s, d) => s + totalTTC(d.items, d.vat_rate, d.discount_type, d.discount_value), 0)
+        return { year, items: items.sort((a, b) => b.date.localeCompare(a.date)), count: docs.length, paid: sum('payee'), due: sum('emise') }
+      })
   }, [filtered, filteredReports])
 
   let rowIndex = 0
@@ -289,8 +288,8 @@ export function Documents({ kind }: { kind: DocumentKind }) {
               <div key={group.year} className="flex flex-col gap-2">
                 <div className="flex items-center justify-between px-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   <span>{group.year}</span>
-                  <span className="normal-case">
-                    {group.total.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                  <span className="normal-case tabular-nums">
+                    {kind === 'devis' ? `${group.count} devis` : filter === 'non_payees' ? `${euros(group.due)} à acquitter` : `${euros(group.paid)} acquittés`}
                   </span>
                 </div>
                 <div className="surface flex flex-col overflow-hidden rounded-2xl">

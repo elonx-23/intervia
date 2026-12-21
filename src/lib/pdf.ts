@@ -6,7 +6,7 @@ import { renderDocumentPdf } from '../../shared/documentPdf.mjs'
 import { renderReportPdf } from '../../shared/reportPdf.mjs'
 import type { ReportFull } from '@/lib/reports'
 import type { PseDocument } from '@/lib/documents'
-import type { Intervention } from '@/lib/interventions'
+import type { ReleveLine } from '@/lib/statistiques'
 
 // Palette reprise d'un vrai modèle de devis/facture du métier (dépannage/
 // serrurerie) : pas de bandeau coloré plein, logo + texte noir en en-tête,
@@ -98,7 +98,7 @@ export async function getDocumentPdfBlobUrl(doc: PseDocument): Promise<string> {
 }
 
 // Jamais le nom du technicien ni du gérant sur un document : seule l'entreprise.
-export async function downloadRelevePdf(from: string, to: string, interventions: Intervention[]) {
+export async function downloadRelevePdf(from: string, to: string, interventions: ReleveLine[]) {
   const pdf = new jsPDF()
   const pageWidth = pdf.internal.pageSize.getWidth()
   const margin = 14
@@ -120,24 +120,24 @@ export async function downloadRelevePdf(from: string, to: string, interventions:
   autoTable(pdf, {
     startY: 54,
     margin: { left: margin, right: margin },
-    head: [['Référence', 'Client', 'Type', 'Statut', 'Montant']],
+    head: [['Référence', 'Client', 'Type', 'Statut', 'Acquitté (TTC)']],
     body: interventions.map((i) => [
       i.reference,
       [i.client_first_name, i.client_last_name].filter(Boolean).join(' '),
       i.intervention_type,
       i.status,
-      i.amount != null ? `${i.amount.toFixed(2)} €` : '-',
+      i.paid_ttc != null ? `${i.paid_ttc.toFixed(2)} €` : 'non acquitté',
     ]),
     styles: { fontSize: 9, cellPadding: 3, textColor: DARK, lineColor: GRAY_LINE, lineWidth: 0.2 },
     headStyles: { fillColor: ACCENT, textColor: DARK, fontStyle: 'bold', fontSize: 8.5 },
   })
 
-  const total = interventions.reduce((sum, i) => sum + (i.amount ?? 0), 0)
+  const total = interventions.reduce((sum, i) => sum + (i.paid_ttc ?? 0), 0)
   const finalY = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10
   pdf.setFont('helvetica', 'bold')
   pdf.setFontSize(11)
   pdf.setTextColor(...DARK)
-  pdf.text(`Total : ${total.toFixed(2)} €`, margin, finalY)
+  pdf.text(`Total acquitté : ${total.toFixed(2)} €`, margin, finalY)
 
   const footerY = pdf.internal.pageSize.getHeight() - 14
   pdf.setFont('helvetica', 'normal')

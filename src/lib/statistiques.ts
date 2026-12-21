@@ -124,6 +124,9 @@ export async function getDevisNonSignes(sessionId: string) {
   return apiFetch<DevisNonSignesList>('/api/stats/devis-non-signes', { sessionId })
 }
 
+// Une ligne du relevé : une fiche (ou une facture sans fiche) et ce qui a été réellement encaissé dessus.
+export type ReleveLine = Pick<Intervention, 'id' | 'reference' | 'client_first_name' | 'client_last_name' | 'intervention_type' | 'status'> & { paid_ttc: number | null }
+
 export async function listReleveInterventions(sessionId: string, from: string, to: string) {
-  return apiFetch<Intervention[]>(`/api/stats/releve?from=${from}&to=${to}`, { sessionId })
+  return apiFetch<ReleveLine[]>(`/api/stats/releve?from=${from}&to=${to}`, { sessionId })
 }
