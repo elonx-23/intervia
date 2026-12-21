@@ -25,6 +25,7 @@ export const DESKTOP_SIDEBAR_ROOTS = [
   '/clients',
   '/villes',
   '/techniciens',
+  '/controles',
   '/statistiques',
   '/notifications',
   '/reglages',

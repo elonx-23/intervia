@@ -230,7 +230,7 @@ function TeamSwitcherDropdown() {
 export function TeamSwitcher() {
   const { session } = useAuth()
   if (!session) return null
-  if (session.role === 'admin') return <CurrentCompanyBadge />
+  if (session.role === 'admin' || session.role === 'secretariat') return <CurrentCompanyBadge />
   if (session.role === 'technicien') return <TeamSwitcherDropdown />
   return null
 }

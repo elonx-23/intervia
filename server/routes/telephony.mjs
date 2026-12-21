@@ -1,6 +1,8 @@
 import { Router } from 'express'
 
-import { requireAdmin, requireAuth } from '../auth.mjs'
+import { requireAuth } from '../auth.mjs'
+import { audit } from '../audit.mjs'
+import { can } from '../permissions.mjs'
 import { db, getSetting } from '../db.mjs'
 import { broadcast } from '../events.mjs'
 import { getTelephonyConfig, isTelephonyConfigured, updateTelephonyConfig } from '../ovh.mjs'
@@ -34,7 +36,15 @@ import { downloadRecording, transcribeCallRecording } from '../transcription.mjs
 export const telephonyRouter = Router()
 
 // Tout l'espace Téléphonie est réservé aux admins, cloisonné par équipe.
-telephonyRouter.use(requireAuth, requireAdmin)
+telephonyRouter.use(requireAuth)
+// L'administrateur a tout. Un compte secrétariat n'a que la partie « appels » (journal, écoute, résumés, clients à
+// rappeler, statistiques d'appels, actualisation) — pas les numéros, les réglages ni l'opérateur.
+const CALLS_ROUTES = [/^\/status$/, /^\/sync$/, /^\/calls(\/|$)/, /^\/a-rappeler(\/|$)/, /^\/stats$/]
+telephonyRouter.use((req, res, next) => {
+  if (req.caller.role === 'admin') return next()
+  if (req.caller.role === 'secretariat' && can(req.caller, 'calls') && CALLS_ROUTES.some((r) => r.test(req.path))) return next()
+  return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+})
 
 // Erreur renvoyée à l'écran : jamais de nom de fournisseur ni de détail technique.
 function fail(res, e) {
@@ -328,6 +338,7 @@ telephonyRouter.post('/a-rappeler/done', (req, res) => {
   const mark = db.prepare('UPDATE calls SET callback_at = ? WHERE id = ?')
   const at = done ? new Date().toISOString() : null
   for (const id of ids) mark.run(at, id)
+  audit(req, { action: 'call.callback', entity: 'call', summary: `${done ? 'Client rappelé' : 'Client remis à rappeler'} : ${req.body?.number} (${ids.length} appel${ids.length > 1 ? 's' : ''})` })
   broadcast('call_update', {}, req.caller.team_id)
   res.json({ ok: true, updated: ids.length })
 })
@@ -412,6 +423,10 @@ telephonyRouter.get('/calls/:id/recording', async (req, res) => {
   const call = db.prepare('SELECT * FROM calls WHERE id = ? AND team_id = ?').get(req.params.id, req.caller.team_id)
   if (!call?.recording_url) return res.status(404).json({ error: 'Enregistrement introuvable' })
 
+  // Qui écoute quel appel : tracé pour le bureau (les enregistrements sont confidentiels).
+  if (req.caller.role !== 'admin') {
+    audit(req, { action: 'call.listen', entity: 'call', id: call.id, summary: `Écoute de l'appel de ${call.from_number ?? 'numéro masqué'} du ${call.started_at?.slice(0, 16).replace('T', ' ')}` })
+  }
   try {
     const audio = await downloadRecording(call.recording_url)
     res.type(audio.contentType).send(audio.buffer)

@@ -23,7 +23,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import {
   createDevis,
@@ -52,7 +52,9 @@ export default function InterventionDetail() {
   const { id } = useParams()
   const { session } = useAuth()
   const navigate = useNavigate()
-  const isAdmin = session?.role === 'admin'
+  const { isStaff, can } = useAccess()
+  const canEdit = can('interventions')
+  const canDispatch = can('dispatch')
   const [creatingDevis, setCreatingDevis] = React.useState(false)
 
   const [intervention, setIntervention] = React.useState<Intervention | null>(null)
@@ -117,11 +119,11 @@ export default function InterventionDetail() {
   }, [loadDocuments])
 
   React.useEffect(() => {
-    if (!session || !isAdmin) return
+    if (!session || !canDispatch) return
     listTechnicians(session.sessionId)
       .then(setTechnicians)
       .catch(() => {})
-  }, [session, isAdmin])
+  }, [session, canDispatch])
 
   // Actualisation en tâche de fond dès qu'un autre appareil (admin ↔
   // technicien) modifie cette fiche ou ses devis/factures — poussé par le
@@ -290,17 +292,17 @@ export default function InterventionDetail() {
             <Badge variant={INTERVENTION_TONE[intervention.status]} className="px-3 py-1 text-[13px]">
               {STATUS_LABELS[intervention.status]}
             </Badge>
-            {isAdmin && <span className="text-xs text-muted-foreground">Créée {friendlyDate(intervention.created_at).toLowerCase()}</span>}
+            {isStaff && <span className="text-xs text-muted-foreground">Créée {friendlyDate(intervention.created_at).toLowerCase()}</span>}
           </div>
           {/* Actions : grille qui passe à la ligne — jamais de débordement. */}
-          {isAdmin && (
+          {isStaff && (
             <div className="flex gap-2 *:min-w-0 *:flex-1">
-              {documents.length === 0 && (
+              {documents.length === 0 && can('documents') && (
                 <Button variant="outline" size="sm" className="w-full" onClick={createDevisFromIntervention} disabled={creatingDevis}>
                   <FileText className="size-4 text-tone-violet" /> Devis
                 </Button>
               )}
-              <WhatsAppSendButton intervention={intervention} onSent={() => setShareKey((k) => k + 1)} className="w-full" />
+              {canDispatch && <WhatsAppSendButton intervention={intervention} onSent={() => setShareKey((k) => k + 1)} className="w-full" />}
               <Button variant="outline" size="sm" className="w-full" onClick={copyWhatsApp}>
                 {copied ? <Check className="size-4 text-tone-green" /> : <Copy className="size-4" />}
                 {copied ? 'Copié' : 'Copier'}
@@ -309,9 +311,9 @@ export default function InterventionDetail() {
           )}
         </div>
 
-        {isAdmin && <WhatsAppShareStatus intervention={intervention} refreshKey={shareKey} />}
+        {canDispatch && <WhatsAppShareStatus intervention={intervention} refreshKey={shareKey} />}
 
-        {isAdmin && intervention.source_call_id && session && (
+        {can('calls') && intervention.source_call_id && session && (
           <div className="flex flex-col gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3">
             <p className="flex items-center gap-2 text-sm font-medium">
               <PhoneIncoming className="size-4 text-sky-600 dark:text-sky-400" />
@@ -470,7 +472,7 @@ export default function InterventionDetail() {
                   </div>
                 )}
               </div>
-              {isAdmin && (
+              {canEdit && (
                 <Button variant="outline" size="sm" className="mt-2 self-start" onClick={() => setEditing(true)}>
                   Modifier
                 </Button>
@@ -531,7 +533,7 @@ export default function InterventionDetail() {
           </CardContent>
         </Card>
 
-        {isAdmin && (
+        {canDispatch && (
           <Card>
             <CardContent className="flex flex-col gap-2">
               <Label>Technicien assigné</Label>
@@ -567,7 +569,7 @@ export default function InterventionDetail() {
           </Card>
         )}
 
-        {!isAdmin && (
+        {!isStaff && (
           <div className="flex flex-col gap-2">
             {intervention.address && ['assignee', 'acceptee'].includes(intervention.status) && (
               <a href={`https://waze.com/ul?q=${encodeURIComponent(intervention.address)}&navigate=yes`} target="_blank" rel="noreferrer">

@@ -1,4 +1,4 @@
-import { Bell, Building2, CreditCard, Database, Globe, Info, LogOut, Mail, MessageCircle, Phone, Plug, ShieldCheck, Sparkles, User, Users } from 'lucide-react'
+import { Bell, Building2, CreditCard, Database, Globe, Info, KeyRound, LogOut, Mail, MessageCircle, Phone, Plug, ShieldCheck, Sparkles, User, Users } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsGroupLabel, SettingsRow } from '@/components/SettingsRow'
@@ -80,6 +80,8 @@ export default function Settings() {
             <SettingsRow to="/reglages/integrations" tone="amber" icon={Plug} label="Intégrations" />
             <SettingsRow to="/reglages/region" tone="slate" icon={Globe} label="Région" />
             <SettingsRow to="/reglages/sauvegardes" tone="slate" icon={Database} label="Sauvegardes" />
+            <SettingsRow to="/reglages/equipe" tone="violet" icon={KeyRound} label="Équipe & accès" />
+            <SettingsRow to="/controles" tone="amber" icon={ShieldCheck} label="Contrôles et journal" />
             <SettingsRow to="/reglages/securite" tone="red" icon={ShieldCheck} label="Sécurité" />
           </div>
         )}

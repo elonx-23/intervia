@@ -25,7 +25,7 @@ export function Header({ title, toolbar }: { title: string; toolbar?: ReactNode 
   // une simple croix pour fermer — jamais les deux à la fois, jamais de
   // flèche retour. Dérivé de l'URL, jamais d'une prop à faire passer par
   // chaque page : impossible d'en oublier une.
-  const isRoot = isTabRootPath(pathname, session?.role === 'admin')
+  const isRoot = isTabRootPath(pathname, session?.role === 'admin' || session?.role === 'secretariat')
 
   // Barre de nav façon iOS : quasi transparente en haut de page, elle prend
   // le flou/la matière "verre" progressivement une fois que le contenu

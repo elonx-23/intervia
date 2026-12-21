@@ -548,7 +548,7 @@ function ConversionPanel({ data }: { data: AdminOverview }) {
         <DeltaBadge delta={deltaOf(rate ?? 0, p.taux_conversion ?? 0)} />
       </div>
       <p className="mt-2 text-sm text-muted-foreground">
-        {c.devis_signes} signé{c.devis_signes > 1 ? 's' : ''} sur {c.devis_total} présenté{c.devis_total > 1 ? 's' : ''}
+        {c.devis_conclus} signé{c.devis_conclus > 1 ? 's' : ''} sur {c.devis_total} présenté{c.devis_total > 1 ? 's' : ''}
       </p>
       <div className="mt-4 h-2 overflow-hidden rounded-full" style={{ background: 'color-mix(in oklch, var(--viz-1) 18%, transparent)' }}>
         <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${rate ?? 0}%`, background: 'var(--viz-1)' }} />

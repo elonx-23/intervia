@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import { friendlyError } from '@/lib/errors'
 import {
@@ -73,7 +73,7 @@ function groupByDay(list: Intervention[]) {
 
 export default function Interventions() {
   const { session } = useAuth()
-  const isAdmin = session?.role === 'admin'
+  const { isAdmin, can } = useAccess()
 
   const [interventions, setInterventions] = React.useState<Intervention[] | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -152,7 +152,7 @@ export default function Interventions() {
   return (
     <Page title="Fiches d'intervention">
       <div className="flex flex-col gap-4">
-        {isAdmin && (
+        {can('interventions') && (
           <Button asChild size="lg" className="lg:w-fit lg:self-start">
             <Link to="/interventions/nouvelle">+ Nouvelle intervention</Link>
           </Button>

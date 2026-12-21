@@ -1,6 +1,8 @@
 import { Router } from 'express'
 
-import { requireAdmin, requireAuth } from '../auth.mjs'
+import { requireAuth } from '../auth.mjs'
+import { audit } from '../audit.mjs'
+import { can } from '../permissions.mjs'
 import { db, now, uuid } from '../db.mjs'
 import { broadcast } from '../events.mjs'
 import { connect, listChats, listGroups, logout, sendQueued, sessionStatus } from '../whatsappSession.mjs'
@@ -63,7 +65,14 @@ for (const sql of [
 }
 
 export const whatsappRouter = Router()
-whatsappRouter.use(requireAuth, requireAdmin)
+whatsappRouter.use(requireAuth)
+// Le secrétariat distribue les fiches (envoi aux contacts et groupes) avec l'autorisation « Distribution » ; relier ou
+// délier le WhatsApp de l'entreprise reste réservé à l'administrateur.
+whatsappRouter.use((req, res, next) => {
+  if (req.caller.role === 'admin') return next()
+  if (req.caller.role === 'secretariat' && can(req.caller, 'dispatch') && !/^\/session\/(connect|logout)$/.test(req.path)) return next()
+  return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+})
 
 const CATEGORIES = new Set(['25', '50'])
 // Part reversée à celui qui prend l'intervention.
@@ -280,6 +289,13 @@ whatsappRouter.post('/interventions/:id/send', (req, res) => {
     const shareId = uuid()
     insert.run(shareId, row.id, teamId, c.id, c.name, c.phone, c.category, mode, now())
     return { ...c, shareId }
+  })
+  audit(req, {
+    action: 'whatsapp.send',
+    entity: 'intervention',
+    id: row.id,
+    summary: `Fiche ${row.reference} envoyée sur WhatsApp à ${targets.map((t) => t.name).join(', ').slice(0, 200)}`,
+    details: { recipients: targets.map((t) => t.name), mode },
   })
   broadcast('interventions_changed', {}, teamId)
   res.json({ shares: sharesOf(row.id) })

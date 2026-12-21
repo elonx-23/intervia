@@ -11,6 +11,7 @@ import {
   QrCode,
   ReceiptEuro,
   Settings as SettingsIcon,
+  ShieldCheck,
   UserCog,
   Users,
   Wrench,
@@ -26,7 +27,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useCreateActions } from '@/hooks/useCreateActions'
 import { useCurrentTeam } from '@/hooks/useCurrentTeam'
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { SECTION_TONE, TONE_ICON, type Tone } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 
@@ -46,7 +47,30 @@ interface SidebarGroup {
   items: SidebarItem[]
 }
 
-function groupsFor(isAdmin: boolean): SidebarGroup[] {
+// Secrétariat : seulement les rubriques que l'administrateur lui a ouvertes.
+function secretaryGroups(can: (key: string) => boolean): SidebarGroup[] {
+  const activity: SidebarItem[] = []
+  if (can('interventions') || can('dispatch')) activity.push({ to: '/', label: 'Fiches', icon: Wrench, tone: SECTION_TONE.interventions, end: true, also: ['/interventions'] })
+  if (can('calls')) activity.push({ to: '/telephonie', label: 'Appels', icon: Phone, tone: SECTION_TONE.appels, also: ['/appels'] })
+  const docs: SidebarItem[] = can('documents')
+    ? [
+        { to: '/devis', label: 'Devis', icon: FilePen, tone: SECTION_TONE.devis },
+        { to: '/factures', label: 'Factures', icon: ReceiptEuro, tone: SECTION_TONE.factures },
+      ]
+    : []
+  const manage: SidebarItem[] = []
+  if (can('clients')) manage.push({ to: '/clients', label: 'Clients', icon: Users, tone: SECTION_TONE.clients })
+  if (can('documents')) manage.push({ to: '/statistiques', label: 'Suivi', icon: ChartColumnBig, tone: 'violet' })
+  return [
+    ...(activity.length ? [{ label: 'Activité', items: activity }] : []),
+    ...(docs.length ? [{ label: 'Documents', items: docs }] : []),
+    ...(manage.length ? [{ label: 'Gestion', items: manage }] : []),
+  ]
+}
+
+function groupsFor(access: { isAdmin: boolean; isSecretary: boolean; can: (key: string) => boolean }): SidebarGroup[] {
+  if (access.isSecretary) return secretaryGroups(access.can)
+  const isAdmin = access.isAdmin
   if (isAdmin) {
     return [
       {
@@ -72,6 +96,7 @@ function groupsFor(isAdmin: boolean): SidebarGroup[] {
           { to: '/villes', label: 'Villes', icon: MapPin, tone: 'green' },
           { to: '/techniciens', label: 'Techniciens', icon: UserCog, tone: SECTION_TONE.techniciens },
           { to: '/statistiques', label: 'Statistiques', icon: ChartColumnBig, tone: 'violet' },
+          { to: '/controles', label: 'Contrôles', icon: ShieldCheck, tone: 'red' },
         ],
       },
     ]
@@ -142,7 +167,8 @@ export function DesktopSidebar() {
   const { session } = useAuth()
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const isAdmin = session?.role === 'admin'
+  const access = useAccess()
+  const isAdmin = access.isAdmin
   const unread = useUnreadNotifications()
   const currentTeam = useCurrentTeam()
   const { actions, aiOpen, setAiOpen, creating } = useCreateActions()
@@ -186,7 +212,7 @@ export function DesktopSidebar() {
       </div>
 
       <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-2" aria-label="Navigation principale">
-        {groupsFor(isAdmin).map((group) => (
+        {groupsFor(access).map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
             <p className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{group.label}</p>
             {group.items.map((item) => (
@@ -207,14 +233,14 @@ export function DesktopSidebar() {
         </span>
         <span className="flex min-w-0 flex-1 flex-col leading-tight">
           <span className="truncate text-sm font-medium">{name}</span>
-          <span className="text-xs text-muted-foreground">{isAdmin ? 'Administrateur' : 'Technicien'}</span>
+          <span className="text-xs text-muted-foreground">{isAdmin ? 'Administrateur' : access.isSecretary ? 'Secrétariat' : 'Technicien'}</span>
         </span>
         <Button variant="ghost" size="icon" className="size-9 rounded-full" aria-label="Se déconnecter" onClick={() => setLogoutOpen(true)}>
           <LogOut className="size-4" />
         </Button>
       </div>
 
-      {isAdmin && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
+      {(isAdmin || (access.isSecretary && access.can('documents'))) && <AiDevisDialog open={aiOpen} onOpenChange={setAiOpen} />}
       <LogoutDialog open={logoutOpen} onOpenChange={setLogoutOpen} />
     </aside>
   )

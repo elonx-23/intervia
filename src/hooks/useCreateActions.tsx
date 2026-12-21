@@ -1,9 +1,9 @@
-import { ClipboardList, FileText, ReceiptEuro, Sparkles } from 'lucide-react'
+import { ClipboardList, FileText, ReceiptEuro, Sparkles, Wrench } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
 
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { createDevis, createFactureDirect } from '@/lib/documents'
 import type { Tone } from '@/lib/tones'
 
@@ -37,7 +37,7 @@ const EMPTY_DOCUMENT = {
 export function useCreateActions() {
   const { session } = useAuth()
   const navigate = useNavigate()
-  const isAdmin = session?.role === 'admin'
+  const { isAdmin, isSecretary, can } = useAccess()
   const [aiOpen, setAiOpen] = React.useState(false)
   const [creating, setCreating] = React.useState(false)
 
@@ -65,11 +65,18 @@ export function useCreateActions() {
 
   const actions: CreateAction[] = [
     // Admin : devis préparé par l'IA à partir du message d'un technicien.
-    ...(isAdmin ? [{ key: 'ia', label: 'Génération automatique', icon: Sparkles, onClick: () => setAiOpen(true), tone: 'violet' as const }] : []),
-    { key: 'devis', label: 'Nouveau devis', icon: FileText, onClick: newDevis, tone: 'violet' },
-    { key: 'facture', label: 'Nouvelle facture', icon: ReceiptEuro, onClick: newFacture, tone: 'green' },
+    ...(isAdmin || (isSecretary && can('documents')) ? [{ key: 'ia', label: 'Génération automatique', icon: Sparkles, onClick: () => setAiOpen(true), tone: 'violet' as const }] : []),
+    ...(!isSecretary || can('documents')
+      ? [
+          { key: 'devis', label: 'Nouveau devis', icon: FileText, onClick: newDevis, tone: 'violet' as const },
+          { key: 'facture', label: 'Nouvelle facture', icon: ReceiptEuro, onClick: newFacture, tone: 'green' as const },
+        ]
+      : []),
+    ...(isSecretary && can('interventions')
+      ? [{ key: 'fiche', label: "Fiche d'intervention", icon: Wrench, onClick: () => navigate('/interventions/nouvelle'), tone: 'blue' as const }]
+      : []),
     { key: 'rapport', label: "Rapport d'intervention", icon: ClipboardList, onClick: () => navigate('/rapports/nouveau'), tone: 'blue' },
   ]
 
-  return { actions, aiOpen, setAiOpen, creating, isAdmin }
+  return { actions, aiOpen, setAiOpen, creating, isAdmin: isAdmin || (isSecretary && can('documents')), isStaff: isAdmin || isSecretary }
 }

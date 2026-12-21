@@ -336,6 +336,8 @@ ensureColumn('documents', 'technicien_id', 'TEXT')
 ensureColumn('notifications', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('push_subscriptions', 'team_id', 'TEXT REFERENCES teams(id)')
 ensureColumn('users', 'pending_join_code', 'TEXT')
+// Autorisations d'un compte « secrétariat » (JSON, voir permissions.mjs) ; vide = valeurs par défaut.
+ensureColumn('users', 'permissions', 'TEXT')
 ensureColumn('teams', 'contact_email', 'TEXT')
 ensureColumn('teams', 'contact_phone', 'TEXT')
 ensureColumn('teams', 'siret', 'TEXT')
@@ -379,6 +381,15 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_reports_team ON intervention_reports (te
 ensureColumn('calls', 'analyzed_at', 'TEXT')
 // « Rappelé » : l'appel n'a pas donné de fiche et le client a été recontacté (onglet « À rappeler »).
 ensureColumn('calls', 'callback_at', 'TEXT')
+// Fiches « facturées » sans date de fin (facture créée sans passer par « terminée ») : leur date de fin est celle
+// de leur première facture, au lieu de retomber sur leur date de création dans les chiffres du tableau de bord.
+db.exec(`
+  UPDATE interventions SET completed_at = (
+    SELECT MIN(d.created_at) FROM documents d WHERE d.intervention_id = interventions.id AND d.kind = 'facture' AND d.deleted_at IS NULL
+  )
+  WHERE status = 'facturee' AND completed_at IS NULL
+    AND EXISTS (SELECT 1 FROM documents d WHERE d.intervention_id = interventions.id AND d.kind = 'facture' AND d.deleted_at IS NULL)
+`)
 // Seconde écoute de l'appel (voir transcription.mjs), croisée par l'IA.
 ensureColumn('calls', 'transcription_alt', 'TEXT')
 ensureColumn('telephony_orders', 'last_pay_attempt_at', 'TEXT')

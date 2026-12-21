@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import { isoLocalDate } from '@/lib/utils'
 import {
@@ -299,10 +299,14 @@ type Tab = 'stats' | 'a-acquitter' | 'devis'
 
 export default function Statistiques() {
   const { session } = useAuth()
-  const isAdmin = session?.role === 'admin'
+  const access = useAccess()
+  // Chiffres de l'entreprise : administrateur, ou secrétariat autorisé. Technicien : ses propres chiffres.
+  // Secrétariat sans l'autorisation : seulement les deux listes de suivi (factures à acquitter, devis non signés).
+  const mode: 'admin' | 'tech' | 'lists' = access.isAdmin || (access.isSecretary && access.can('stats')) ? 'admin' : access.isSecretary ? 'lists' : 'tech'
+  const isAdmin = mode === 'admin'
   const [params, setParams] = useSearchParams()
   const tabParam = params.get('onglet')
-  const tab: Tab = tabParam === 'a-acquitter' || tabParam === 'devis' ? tabParam : 'stats'
+  const tab: Tab = tabParam === 'devis' ? 'devis' : tabParam === 'a-acquitter' || mode === 'lists' ? 'a-acquitter' : 'stats'
   const [from, setFrom] = React.useState(startOfMonth())
   const [to, setTo] = React.useState(today())
   const [adminStats, setAdminStats] = React.useState<AdminStats | null>(null)
@@ -318,13 +322,13 @@ export default function Statistiques() {
     if (!session) return
     try {
       const [stats, series, toPay, unsigned] = await Promise.all([
-        isAdmin ? getAdminStats(session.sessionId, from, to) : getTechnicienStats(session.sessionId, from, to),
-        isAdmin ? Promise.resolve(null) : getTechnicienTimeseries(session.sessionId, from, to),
+        mode === 'lists' ? Promise.resolve(null) : isAdmin ? getAdminStats(session.sessionId, from, to) : getTechnicienStats(session.sessionId, from, to),
+        mode === 'tech' ? getTechnicienTimeseries(session.sessionId, from, to) : Promise.resolve(null),
         getAcquitter(session.sessionId),
         getDevisNonSignes(session.sessionId),
       ])
-      if (isAdmin) setAdminStats(stats as AdminStats)
-      else {
+      if (mode === 'admin') setAdminStats(stats as AdminStats)
+      else if (mode === 'tech') {
         setTechStats(stats as TechnicienStats)
         setTechSeries(series)
       }
@@ -336,7 +340,7 @@ export default function Statistiques() {
       // Une actualisation en direct qui échoue ne remplace pas ce qui est affiché par une erreur.
       if (!loaded.current) setError(friendlyError(e, 'Erreur de chargement.'))
     }
-  }, [session, isAdmin, from, to])
+  }, [session, mode, isAdmin, from, to])
 
   React.useEffect(() => {
     load()
@@ -367,13 +371,13 @@ export default function Statistiques() {
   const switchTab = (next: Tab) => setParams(next === 'stats' ? {} : { onglet: next }, { replace: true })
 
   return (
-    <Page title="Statistiques">
+    <Page title={mode === 'lists' ? 'Suivi' : 'Statistiques'}>
       <div className="flex flex-col gap-4">
         <SegmentedControl<Tab>
           value={tab}
           onChange={switchTab}
           options={[
-            { value: 'stats', label: 'Stats' },
+            ...(mode === 'lists' ? [] : [{ value: 'stats' as Tab, label: 'Stats' }]),
             { value: 'a-acquitter', label: acquitter ? `À acquitter · ${acquitter.count}` : 'À acquitter' },
             { value: 'devis', label: devisNonSignes ? `Non signés · ${devisNonSignes.count}` : 'Non signés' },
           ]}
@@ -381,8 +385,8 @@ export default function Statistiques() {
 
         {error && <p className="text-sm text-destructive">{error}</p>}
 
-        {tab === 'a-acquitter' && <AcquitterTab data={acquitter} showTechnicien={isAdmin} />}
-        {tab === 'devis' && <DevisNonSignesTab data={devisNonSignes} showTechnicien={isAdmin} />}
+        {tab === 'a-acquitter' && <AcquitterTab data={acquitter} showTechnicien={mode !== 'tech'} />}
+        {tab === 'devis' && <DevisNonSignesTab data={devisNonSignes} showTechnicien={mode !== 'tech'} />}
 
         {tab === 'stats' && (
           <>
@@ -449,7 +453,7 @@ export default function Statistiques() {
               </>
             )}
 
-            {!isAdmin && techStats && (
+            {mode === 'tech' && techStats && (
               <>
                 {techStats.total_interventions + techStats.terminees + techStats.nb_factures + techStats.devis_total === 0 ? (
                   <EmptyState label="Aucune activité pour le moment sur cette période" />

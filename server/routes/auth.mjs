@@ -5,6 +5,7 @@ import { getCaller, requireAdmin, requireAuth, sessionPayloadForUser } from '../
 import { hashPassword, passwordError, verifyPassword } from '../password.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { clientIp, listDevices, recordNewSession, revokeDevices } from '../deviceSessions.mjs'
+import { permissionState } from '../permissions.mjs'
 
 export const authRouter = Router()
 
@@ -112,7 +113,10 @@ authRouter.get('/session/active', (req, res) => {
     const team = db.prepare('SELECT status FROM teams WHERE id = ?').get(caller.team_id)
     teamSuspended = team?.status === 'suspended'
   }
-  res.json({ active: true, teamSuspended })
+  // Rôle et autorisations à jour : un changement fait par l'administrateur se voit sans se reconnecter.
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(caller.user_id)
+  const p = permissionState(user)
+  res.json({ active: true, teamSuspended, role: user.role, permissions: p.keys, maxDiscount: p.maxDiscount })
 })
 
 authRouter.get('/me', requireAuth, (req, res) => {

@@ -1,7 +1,9 @@
 import { Router } from 'express'
 
 import { db } from '../db.mjs'
-import { requireAdmin, requireAuth } from '../auth.mjs'
+import { requireAuth } from '../auth.mjs'
+import { can, isStaff, requirePermission } from '../permissions.mjs'
+import { canonicalTrade, documentTrades } from '../trade.mjs'
 
 export const statsRouter = Router()
 statsRouter.use(requireAuth)
@@ -72,9 +74,11 @@ const paidInvoices = (teamId, start, end) =>
     .prepare("SELECT * FROM documents WHERE kind = 'facture' AND status = 'payee' AND team_id = ? AND deleted_at IS NULL AND paid_at >= ? AND paid_at < ?")
     .all(teamId, start, end)
 
-// Répartition par type d'intervention : fiches reçues dans la période (nombre) et
-// chiffre d'affaires des factures acquittées dans la période, classé selon le type
-// de la fiche (« Autre » pour une facture sans fiche).
+// Répartition par métier : fiches reçues dans la période (nombre, d'après le type de la fiche, écrit « serrure »
+// ou « Serrurerie » = un seul métier) et chiffre d'affaires des factures acquittées dans la période. Le métier d'une
+// facture est DEVINÉ de son contenu (le texte de ses lignes), sans dépendre d'une fiche ni d'un article préenregistré :
+// une facture « Pose serrure 5 points » est de la serrurerie, qu'elle soit rattachée à une fiche ou non. Une facture
+// mêlant plusieurs métiers répartit son montant entre eux (voir trade.mjs).
 function secteurBreakdown(teamId, start, end) {
   const byType = new Map()
   const entry = (type) => {
@@ -86,7 +90,7 @@ function secteurBreakdown(teamId, start, end) {
       "SELECT intervention_type AS type, COUNT(*) AS c FROM interventions WHERE team_id = ? AND intervention_type != '' AND created_at >= ? AND created_at < ? GROUP BY intervention_type",
     )
     .all(teamId, start, end)
-  for (const r of received) entry(r.type).total = r.c
+  for (const r of received) entry(canonicalTrade(r.type) ?? r.type.trim()).total += r.c
   const paid = db
     .prepare(
       `SELECT d.*, i.intervention_type FROM documents d
@@ -94,7 +98,10 @@ function secteurBreakdown(teamId, start, end) {
        WHERE d.kind = 'facture' AND d.status = 'payee' AND d.team_id = ? AND d.deleted_at IS NULL AND d.paid_at >= ? AND d.paid_at < ?`,
     )
     .all(teamId, start, end)
-  for (const d of paid) entry(d.intervention_type || 'Autre').ca += totalTTC(d)
+  for (const d of paid) {
+    const ttc = totalTTC(d)
+    for (const { trade, share } of documentTrades(d, d.intervention_type)) entry(trade).ca += ttc * share
+  }
   return [...byType.values()].map((e) => ({ ...e, ca: cents(e.ca) })).sort((a, b) => b.ca - a.ca || b.total - a.total)
 }
 
@@ -116,7 +123,7 @@ function technicienDocs(technicienId, teamId, kind, where = '', params = []) {
 const technicienPaidInvoices = (technicienId, teamId, start, end) =>
   technicienDocs(technicienId, teamId, 'facture', "AND d.status = 'payee' AND d.paid_at >= ? AND d.paid_at < ?", [start, end])
 
-statsRouter.get('/admin', requireAdmin, (req, res) => {
+statsRouter.get('/admin', requirePermission('stats'), (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
@@ -192,7 +199,7 @@ statsRouter.get('/admin', requireAdmin, (req, res) => {
 // Série CA/jour sur la période — alimente le petit graphique du tableau de
 // bord admin : factures acquittées, au jour du paiement. Un jour sans paiement
 // apparaît quand même avec ca = 0 (pas de trou dans le graphique).
-statsRouter.get('/admin/timeseries', requireAdmin, (req, res) => {
+statsRouter.get('/admin/timeseries', requirePermission('stats'), (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
@@ -284,20 +291,24 @@ function periodFigures(teamId, from, to) {
     .all(teamId, start, end)
   for (const r of done) add(termineesByDay, slotOf(r.t))
 
+  // Devis présentés au client dans la période (par date d'émission) : sert au taux de signature.
   const devis = db
     .prepare(
       "SELECT issue_date, status, created_at FROM documents WHERE kind = 'devis' AND team_id = ? AND deleted_at IS NULL AND status != 'brouillon' AND issue_date BETWEEN ? AND ?",
     )
     .all(teamId, from, to)
-  let signes = 0
+  let conclus = 0
   for (const d of devis) {
-    const day = hourly ? slotOf(d.created_at) : d.issue_date.slice(0, 10)
-    add(devisByDay, day)
-    if (d.status === 'signe') {
-      signes += 1
-      add(signesByDay, day)
-    }
+    add(devisByDay, hourly ? slotOf(d.created_at) : d.issue_date.slice(0, 10))
+    if (d.status === 'signe') conclus += 1
   }
+  // Devis signés : comptés le jour (et l'heure) où le client les a SIGNÉS, pas le jour où ils ont été émis —
+  // un devis émis lundi et signé jeudi apparaît jeudi.
+  const signedRows = db
+    .prepare("SELECT signed_at FROM documents WHERE kind = 'devis' AND status = 'signe' AND team_id = ? AND deleted_at IS NULL AND signed_at >= ? AND signed_at < ?")
+    .all(teamId, start, end)
+  const signes = signedRows.length
+  for (const r of signedRows) add(signesByDay, slotOf(r.signed_at))
 
   return {
     figures: {
@@ -307,8 +318,10 @@ function periodFigures(teamId, from, to) {
       nb_factures: factures.length,
       panier_moyen: cents(factures.length ? ca / factures.length : 0),
       devis_total: devis.length,
+      // Signés dans la période (jour de signature) ; « conclus » = parmi les devis présentés dans la période.
       devis_signes: signes,
-      taux_conversion: devis.length > 0 ? (signes / devis.length) * 100 : null,
+      devis_conclus: conclus,
+      taux_conversion: devis.length > 0 ? (conclus / devis.length) * 100 : null,
     },
     series: days.map((date) => ({
       date,
@@ -321,7 +334,7 @@ function periodFigures(teamId, from, to) {
   }
 }
 
-statsRouter.get('/admin/overview', requireAdmin, (req, res) => {
+statsRouter.get('/admin/overview', requirePermission('stats'), (req, res) => {
   const range = requireRange(req, res)
   if (!range) return
   const { from, to } = range
@@ -450,18 +463,19 @@ statsRouter.get('/technicien', (req, res) => {
   const prevRange = previousRange(from, to)
   const previous = technicienCounts(technicienId, teamId, prevRange.from, prevRange.to)
 
-  // Répartition par type d'intervention : ses factures acquittées de la période,
-  // classées selon le type de la fiche (« Autre » pour une facture sans fiche).
+  // Répartition par métier : ses factures acquittées de la période, classées d'après leur contenu (voir secteurBreakdown).
   const [start, end] = bounds(from, to)
   const bySecteurMap = new Map()
   for (const f of technicienPaidInvoices(technicienId, teamId, start, end)) {
-    const type = f.intervention_type || 'Autre'
-    const entry = bySecteurMap.get(type) ?? { type, total: 0, ca: 0 }
-    entry.total += 1
-    entry.ca += totalTTC(f)
-    bySecteurMap.set(type, entry)
+    const ttc = totalTTC(f)
+    for (const { trade, share } of documentTrades(f, f.intervention_type)) {
+      const entry = bySecteurMap.get(trade) ?? { type: trade, total: 0, ca: 0 }
+      entry.total += share
+      entry.ca += ttc * share
+      bySecteurMap.set(trade, entry)
+    }
   }
-  const bySecteur = [...bySecteurMap.values()].map((e) => ({ ...e, ca: cents(e.ca) })).sort((a, b) => b.ca - a.ca)
+  const bySecteur = [...bySecteurMap.values()].map((e) => ({ ...e, total: Math.round(e.total * 10) / 10, ca: cents(e.ca) })).sort((a, b) => b.ca - a.ca)
 
   res.json({
     ...current,
@@ -508,7 +522,7 @@ statsRouter.get('/technicien/timeseries', (req, res) => {
 // Documents du demandeur : toute l'équipe pour l'admin (avec le nom du technicien),
 // seulement les siens pour un technicien. `where` porte sur l'alias « d ».
 function docsOfCaller(caller, kind, where) {
-  if (caller.role !== 'admin') return technicienDocs(caller.technicien_id, caller.team_id, kind, `AND ${where}`)
+  if (!isStaff(caller)) return technicienDocs(caller.technicien_id, caller.team_id, kind, `AND ${where}`)
   return db
     .prepare(
       `SELECT d.*, TRIM(COALESCE(t.first_name, '') || ' ' || COALESCE(t.last_name, '')) AS technicien_name
@@ -524,6 +538,7 @@ const clientName = (d) => [d.client_first_name, d.client_last_name].filter(Boole
 
 // Factures émises, pas encore payées : les plus en retard d'abord.
 statsRouter.get('/a-acquitter', (req, res) => {
+  if (req.caller.role === 'secretariat' && !can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
   const today = parisDay(new Date().toISOString())
   const items = docsOfCaller(req.caller, 'facture', "d.status = 'emise'")
     .map((d) => {
@@ -554,6 +569,7 @@ statsRouter.get('/a-acquitter', (req, res) => {
 // Devis montrés au client (envoyés ou expirés) mais pas signés : les plus anciens
 // d'abord. Un brouillon jamais envoyé n'est pas « en attente de signature ».
 statsRouter.get('/devis-non-signes', (req, res) => {
+  if (req.caller.role === 'secretariat' && !can(req.caller, 'documents')) return res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
   const today = parisDay(new Date().toISOString())
   const items = docsOfCaller(req.caller, 'devis', "d.status != 'signe' AND d.status != 'brouillon'")
     .map((d) => {
@@ -744,7 +760,7 @@ function addFigures(map, area, field, n = 1) {
 }
 
 // Résumé : une ligne par ville, et pour Paris une ligne par arrondissement.
-statsRouter.get('/villes', requireAdmin, (req, res) => {
+statsRouter.get('/villes', requirePermission('stats'), (req, res) => {
   const { from, to } = req.query
   const range = from && to ? { from: String(from), to: String(to) } : null
   const { interventions, rapports, factures } = villeRows(req.caller.team_id, range?.from, range?.to)
@@ -810,7 +826,7 @@ const topCounts = (values, limit) => {
 // Détail d'une ville, ou d'un arrondissement de Paris (?arr=11 ; ?arr=autre pour Paris sans
 // arrondissement connu) : chiffres, répartition par type, statistiques des rapports, et la
 // liste des interventions (les plus récentes d'abord).
-statsRouter.get('/villes/detail', requireAdmin, (req, res) => {
+statsRouter.get('/villes/detail', requirePermission('stats'), (req, res) => {
   const city = String(req.query.city ?? '')
   if (!city) return res.status(400).json({ error: 'Ville requise' })
   const { from, to } = req.query
@@ -851,7 +867,7 @@ statsRouter.get('/villes/detail', requireAdmin, (req, res) => {
       factures: factures.length,
       panier_moyen: cents(factures.length ? ca / factures.length : 0),
     },
-    by_type: topCounts(interventions.map((r) => r.intervention_type), 8),
+    by_type: topCounts(interventions.map((r) => canonicalTrade(r.intervention_type) ?? String(r.intervention_type ?? '').trim()), 8),
     rapports: {
       count: rapports.length,
       avg_minutes: durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null,

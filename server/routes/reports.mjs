@@ -2,6 +2,7 @@ import { Router } from 'express'
 
 import { aiAvailable, draftReport } from '../aiReport.mjs'
 import { requireAuth } from '../auth.mjs'
+import { isStaff } from '../permissions.mjs'
 import { companyForTeam } from '../company.mjs'
 import { db, now, uuid } from '../db.mjs'
 import { emailsForDocument, finishEmail, trackingPixel } from '../emailTracking.mjs'
@@ -21,19 +22,19 @@ reportsRouter.use(requireAuth)
 // dans son équipe, un technicien ses fiches et ses propres rapports.
 function canAccessIntervention(caller, intervention) {
   if (!intervention || intervention.team_id !== caller.team_id) return false
-  if (caller.role === 'admin') return true
+  if (isStaff(caller)) return true
   return intervention.technicien_id === caller.technicien_id
 }
 
 function canAccessDocument(caller, sessionId, doc) {
   if (!doc || doc.team_id !== caller.team_id) return false
-  if (caller.role === 'admin' || doc.created_by === sessionId) return true
+  if (isStaff(caller) || doc.created_by === sessionId) return true
   const i = doc.intervention_id ? db.prepare('SELECT technicien_id FROM interventions WHERE id = ?').get(doc.intervention_id) : null
   return Boolean(i && i.technicien_id === caller.technicien_id)
 }
 
 const canAccessReport = (caller, r) =>
-  Boolean(r && r.team_id === caller.team_id && (caller.role === 'admin' || r.technicien_id === caller.technicien_id))
+  Boolean(r && r.team_id === caller.team_id && (isStaff(caller) || r.technicien_id === caller.technicien_id))
 
 const byId = (id) => db.prepare('SELECT * FROM intervention_reports WHERE id = ?').get(id)
 const loadReport = (req) => {
@@ -70,7 +71,7 @@ const isoOrNull = (v) => {
 // Liste (onglet Factures).
 reportsRouter.get('/', (req, res) => {
   const rows =
-    req.caller.role === 'admin'
+    isStaff(req.caller)
       ? db.prepare('SELECT * FROM intervention_reports WHERE team_id = ? ORDER BY created_at DESC').all(req.caller.team_id)
       : db
           .prepare('SELECT * FROM intervention_reports WHERE team_id = ? AND technicien_id = ? ORDER BY created_at DESC')

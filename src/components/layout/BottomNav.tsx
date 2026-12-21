@@ -1,4 +1,4 @@
-import { ChartColumnBig, FilePen, House, Plus, ReceiptEuro, Wrench, X } from 'lucide-react'
+import { ChartColumnBig, FilePen, House, Phone, Plus, ReceiptEuro, Wrench, X } from 'lucide-react'
 import type { ComponentType } from 'react'
 import * as React from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
@@ -6,6 +6,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { AiDevisDialog } from '@/components/AiDevisDialog'
 import { useCreateActions, type CreateAction } from '@/hooks/useCreateActions'
 import { useLiquidTouch } from '@/hooks/useLiquidTouch'
+import { useAccess } from '@/lib/auth'
 import { TONE_ICON } from '@/lib/tones'
 import { cn } from '@/lib/utils'
 
@@ -191,15 +192,21 @@ function CreateActions({ open, onClose, actions }: { open: boolean; onClose: () 
 export function BottomNav() {
   const { pathname } = useLocation()
   const safeAreaBottom = useSafeAreaBottom()
-  const { actions, aiOpen, setAiOpen, creating, isAdmin } = useCreateActions()
+  const { actions, aiOpen, setAiOpen, creating, isAdmin, isStaff } = useCreateActions()
+  const { isSecretary, can } = useAccess()
   const [createOpen, setCreateOpen] = React.useState(false)
   const fab = useLiquidTouch<HTMLButtonElement>()
-  const left: NavItem[] = isAdmin
+  const left: NavItem[] = isSecretary
     ? [
-        { to: '/', label: 'Accueil', icon: House, end: true },
-        { to: '/interventions', label: 'Fiches', icon: Wrench },
+        { to: '/', label: 'Fiches', icon: Wrench, end: true },
+        ...(can('calls') ? [{ to: '/telephonie', label: 'Appels', icon: Phone } as NavItem] : []),
       ]
-    : [
+    : isAdmin && isStaff
+      ? [
+          { to: '/', label: 'Accueil', icon: House, end: true },
+          { to: '/interventions', label: 'Fiches', icon: Wrench },
+        ]
+      : [
         { to: '/statistiques', label: 'Stats', icon: ChartColumnBig },
         { to: '/', label: 'Fiches', icon: Wrench, end: true },
       ]

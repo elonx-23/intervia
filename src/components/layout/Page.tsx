@@ -19,7 +19,7 @@ export function Page({
 }) {
   const { session } = useAuth()
   const { pathname } = useLocation()
-  const isRoot = isTabRootPath(pathname, session?.role === 'admin')
+  const isRoot = isTabRootPath(pathname, session?.role === 'admin' || session?.role === 'secretariat')
   const isDesktop = useIsDesktop()
 
   if (isDesktop) {

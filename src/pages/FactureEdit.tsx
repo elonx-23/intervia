@@ -42,7 +42,7 @@ import { NumberInput } from '@/components/NumberInput'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import {
   FACTURE_STATUS_LABELS,
   adjustmentKindOf,
@@ -80,6 +80,9 @@ import { formatEuro, isoLocalDate } from '@/lib/utils'
 export default function FactureEdit() {
   const { id } = useParams()
   const { session } = useAuth()
+  const access = useAccess()
+  // Un compte secrétariat ne marque pas une facture payée à la main sans l'autorisation de l'administrateur.
+  const canMarkPaid = !access.isSecretary || access.can('mark_paid')
   const navigate = useNavigate()
   // Facture tout juste créée depuis un devis : le serveur l'a déjà renvoyée
   // complète avec la transformation — affichée sans second échange réseau.
@@ -486,7 +489,7 @@ export default function FactureEdit() {
           {tab === 'modifier' && (
             <>
               {/* Admin : toutes les infos de la fiche d'origine, repliées. */}
-              {session?.role === 'admin' && doc.intervention_id && <InterventionContext interventionId={doc.intervention_id} />}
+              {(session?.role === 'admin' || session?.role === 'secretariat') && doc.intervention_id && <InterventionContext interventionId={doc.intervention_id} />}
               <Card>
                 <CardContent className="flex items-start justify-between gap-2">
                   <div>
@@ -806,7 +809,7 @@ export default function FactureEdit() {
                 </Button>
               )}
 
-              {doc.status === 'emise' && (
+              {doc.status === 'emise' && canMarkPaid && (
                 <Button
                   variant="outline"
                   size="lg"

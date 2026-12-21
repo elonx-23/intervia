@@ -8,6 +8,7 @@ import cors from 'cors'
 import express from 'express'
 
 import { backfillLegacyTeamIds, backfillTeamMemberships, migrateLegacyTeam } from './db.mjs'
+import { fixSavedPostalCodes } from './postalFix.mjs'
 import { authRouter } from './routes/auth.mjs'
 import { signupRouter } from './routes/signup.mjs'
 import { teamsRouter } from './routes/teams.mjs'
@@ -25,6 +26,8 @@ import { reportsRouter } from './routes/reports.mjs'
 import { telephonyRouter } from './routes/telephony.mjs'
 import { whatsappRouter } from './routes/whatsapp.mjs'
 import { paymentsRouter } from './routes/payments.mjs'
+import { staffRouter } from './routes/staff.mjs'
+import { auditRouter } from './routes/audit.mjs'
 import { payPublicRouter } from './routes/payPublic.mjs'
 import { restoreSessions } from './whatsappSession.mjs'
 import { telnyxWebhookRouter } from './routes/telnyxWebhooks.mjs'
@@ -36,6 +39,7 @@ if (legacyTeam) {
   console.log(`Équipe existante regroupée sous le code d'équipe : ${legacyTeam.joinCode}\n`)
 }
 backfillLegacyTeamIds()
+fixSavedPostalCodes()
 backfillTeamMemberships()
 
 const app = express()
@@ -102,6 +106,8 @@ app.use('/api/reports', reportsRouter)
 app.use('/api/telephony', telephonyRouter)
 app.use('/api/whatsapp', whatsappRouter)
 app.use('/api/payments', paymentsRouter)
+app.use('/api/staff', staffRouter)
+app.use('/api/audit', auditRouter)
 // Lien de paiement PayPal ouvert par le client d'une entreprise (page publique).
 app.use('/payer', payPublicRouter)
 

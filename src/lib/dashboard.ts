@@ -18,7 +18,10 @@ export interface PeriodFigures {
   nb_factures: number
   panier_moyen: number
   devis_total: number
+  // Signés dans la période (au jour de la signature).
   devis_signes: number
+  // Parmi les devis présentés dans la période : combien sont signés (base du taux).
+  devis_conclus: number
   taux_conversion: number | null
 }
 

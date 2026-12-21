@@ -7,7 +7,7 @@ import { LiquidGlassDefs } from '@/components/LiquidGlassDefs'
 import { Loader } from '@/components/Loader'
 import { Splash } from '@/components/Splash'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
-import { AuthProvider, useAuth } from '@/lib/auth'
+import { AuthProvider, useAccess, useAuth } from '@/lib/auth'
 
 // Un import statique par page mettait TOUT (Dashboard, Statistiques,
 // Clients, Paiements, Sauvegardes…) dans le même gros chunk JS, chargé au
@@ -58,6 +58,8 @@ const Dashboard = React.lazy(() => import('@/pages/admin/Dashboard'))
 const Clients = React.lazy(() => import('@/pages/admin/Clients'))
 const ClientDetail = React.lazy(() => import('@/pages/admin/ClientDetail'))
 const Villes = React.lazy(() => import('@/pages/admin/Villes'))
+const Controles = React.lazy(() => import('@/pages/admin/Controles'))
+const TeamAccessSettings = React.lazy(() => import('@/pages/settings/TeamAccessSettings'))
 const TelephonyHub = React.lazy(() => import('@/pages/telephony/TelephonyHub'))
 const Techniciens = React.lazy(() => import('@/pages/admin/Techniciens'))
 const DesktopDashboard = React.lazy(() => import('@/pages/admin/DesktopDashboard'))
@@ -80,8 +82,7 @@ function HomeRoute() {
 }
 
 function AppRoutes() {
-  const { session } = useAuth()
-  const isAdmin = session?.role === 'admin'
+  const { isAdmin, can } = useAccess()
 
   return (
     <React.Suspense fallback={<RouteFallback />}>
@@ -121,16 +122,28 @@ function AppRoutes() {
             <Route path="/reglages/a-propos" element={<AboutSettings />} />
             <Route path="/reglages/abonnement" element={<SubscriptionSettings />} />
 
-            {isAdmin && (
+            {/* Le secrétariat n'ouvre que ce que l'administrateur lui a autorisé ; tout le reste est à l'administrateur seul. */}
+            {(can('interventions') || can('dispatch')) && <Route path="/interventions" element={<Interventions />} />}
+            {can('interventions') && <Route path="/interventions/nouvelle" element={<InterventionCreate />} />}
+            {can('clients') && (
               <>
-                <Route path="/interventions" element={<Interventions />} />
-                <Route path="/interventions/nouvelle" element={<InterventionCreate />} />
-                <Route path="/techniciens" element={<Techniciens />} />
                 <Route path="/clients" element={<Clients />} />
                 <Route path="/clients/:key" element={<ClientDetail />} />
-                <Route path="/villes" element={<Villes />} />
+              </>
+            )}
+            {can('stats') && <Route path="/villes" element={<Villes />} />}
+            {can('calls') && (
+              <>
                 <Route path="/telephonie" element={<TelephonyHub />} />
                 <Route path="/appels" element={<Navigate to="/telephonie" replace />} />
+              </>
+            )}
+
+            {isAdmin && (
+              <>
+                <Route path="/techniciens" element={<Techniciens />} />
+                <Route path="/controles" element={<Controles />} />
+                <Route path="/reglages/equipe" element={<TeamAccessSettings />} />
                 <Route path="/reglages/entreprise" element={<CompanySettings />} />
                 <Route path="/reglages/emails" element={<EmailTextsSettings />} />
                 <Route path="/reglages/telephonie" element={<Navigate to="/telephonie" replace />} />

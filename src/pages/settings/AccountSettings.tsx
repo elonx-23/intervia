@@ -46,7 +46,7 @@ export default function AccountSettings() {
           <CardContent className="flex flex-col gap-3">
             <p className="text-xs text-muted-foreground">
               Identifiant de connexion : <span className="font-medium text-foreground">{session?.username}</span>
-              {' · '}rôle {session?.role === 'admin' ? 'administrateur' : 'technicien'}
+              {' · '}rôle {session?.role === 'admin' ? 'administrateur' : session?.role === 'secretariat' ? 'secrétariat' : 'technicien'}
             </p>
             <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-2">

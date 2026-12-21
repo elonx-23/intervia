@@ -2,6 +2,7 @@ import { Router } from 'express'
 
 import { db } from '../db.mjs'
 import { requireAdmin, requireAuth } from '../auth.mjs'
+import { requirePermission } from '../permissions.mjs'
 
 export const techniciansRouter = Router()
 techniciansRouter.use(requireAuth)
@@ -9,7 +10,7 @@ techniciansRouter.use(requireAuth)
 // Liste (pour les menus d'assignation et la page d'administration) — admin
 // uniquement. Les techniciens s'inscrivent eux-mêmes via le code d'équipe
 // (Réglages → Techniciens) : aucune création manuelle par ici.
-techniciansRouter.get('/', requireAdmin, (req, res) => {
+techniciansRouter.get('/', requirePermission('dispatch'), (req, res) => {
   res.json(
     db.prepare('SELECT * FROM technicians WHERE team_id = ? ORDER BY first_name, last_name').all(req.caller.team_id),
   )

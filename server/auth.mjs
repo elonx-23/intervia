@@ -1,5 +1,6 @@
 import { touchSession } from './deviceSessions.mjs'
 import { db } from './db.mjs'
+import { permissionState } from './permissions.mjs'
 
 // L'ancien système (access_codes, nom d'utilisateur + code) a été retiré —
 // seuls les comptes email/mot de passe (users + sessions) existent
@@ -10,7 +11,8 @@ export function getCaller(sessionId) {
 
   const session = db
     .prepare(
-      `SELECT s.id AS id, u.id AS user_id, u.role, u.technicien_id, u.team_id, u.active
+      `SELECT s.id AS id, u.id AS user_id, u.role, u.technicien_id, u.team_id, u.active,
+              u.permissions, u.first_name, u.last_name, u.email
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND datetime(s.expires_at) > datetime('now')`,
     )
@@ -73,5 +75,10 @@ export function sessionPayloadForUser(user, sessionId) {
     email: user.email,
     phone: null,
     pendingJoinCode: user.pending_join_code ?? null,
+    // Autorisations du compte (menus affichés ou cachés) et plafond de remise du secrétariat.
+    ...(() => {
+      const p = permissionState(user)
+      return { permissions: p.keys, maxDiscount: p.maxDiscount }
+    })(),
   }
 }

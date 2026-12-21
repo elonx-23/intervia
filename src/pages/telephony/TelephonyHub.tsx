@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
-import { useAuth } from '@/lib/auth'
+import { useAccess, useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
 import { formatPhone, getCallbacks, getTelephonyStatus, syncCalls, type TelephonyStatus } from '@/lib/telephony'
 
@@ -27,6 +27,7 @@ type Tab = 'appels' | 'rappeler' | 'stats' | 'numeros' | 'reglages'
 // L'onglet actif vit dans l'URL (?onglet=…) pour qu'un lien ou un retour arrière ramène au bon endroit.
 export default function TelephonyHub() {
   const { session } = useAuth()
+  const { isAdmin } = useAccess()
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = React.useState<TelephonyStatus | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -36,7 +37,8 @@ export default function TelephonyHub() {
 
   const raw = params.get('onglet')
   const tab: Tab = raw === 'rappeler' || raw === 'stats' || raw === 'numeros' || raw === 'reglages' ? raw : 'appels'
-  const inConfig = tab === 'numeros' || tab === 'reglages'
+  // Numéros et réglages : administrateur seulement.
+  const inConfig = isAdmin && (tab === 'numeros' || tab === 'reglages')
 
   const loadStatus = React.useCallback(() => {
     if (!session) return
@@ -108,16 +110,18 @@ export default function TelephonyHub() {
                 { value: 'stats', label: 'Stats' },
               ]}
             />
-            <Button variant="outline" size="icon" onClick={() => go('numeros')} aria-label="Configuration de la téléphonie" title="Configuration : numéros et réglages">
-              <Settings2 className="size-4" />
-            </Button>
+            {isAdmin && (
+              <Button variant="outline" size="icon" onClick={() => go('numeros')} aria-label="Configuration de la téléphonie" title="Configuration : numéros et réglages">
+                <Settings2 className="size-4" />
+              </Button>
+            )}
           </div>
         )}
 
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!status && !error && <Loader className="py-8" />}
 
-        {status && tab === 'appels' && (
+        {status && (tab === 'appels' || (!isAdmin && (tab === 'numeros' || tab === 'reglages'))) && (
           <>
             <Card>
               <CardContent className="flex items-center justify-between gap-3">
@@ -134,7 +138,7 @@ export default function TelephonyHub() {
                       </p>
                       {status.lastSyncError ? (
                         <p className="text-destructive">{status.lastSyncError}</p>
-                      ) : status.numbers.length === 0 ? (
+                      ) : status.numbers.length === 0 && isAdmin ? (
                         <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => go('numeros')}>
                           Acheter un numéro
                         </button>

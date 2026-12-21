@@ -420,7 +420,7 @@ export default function RapportEdit() {
               </div>
               {error && <p className="text-sm text-destructive">{error}</p>}
 
-              {session.role === 'admin' && report.intervention_id && <InterventionContext interventionId={report.intervention_id} />}
+              {(session.role === 'admin' || session.role === 'secretariat') && report.intervention_id && <InterventionContext interventionId={report.intervention_id} />}
 
               {/* Rédaction par l'IA, avec les éléments ajoutés. */}
               <Card className="gap-3 border-tone-violet/30 px-4 py-4">

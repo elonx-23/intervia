@@ -30,7 +30,7 @@ export function AppLayout() {
   // d'un onglet — une fiche ouverte, un devis en édition ou les réglages sont
   // des pages empilées qu'on ferme avec une croix (voir Header), pas des
   // destinations qu'on rejoint par un onglet.
-  const showBottomNav = isTabRootPath(pathname, session?.role === 'admin')
+  const showBottomNav = isTabRootPath(pathname, session?.role === 'admin' || session?.role === 'secretariat')
 
   return (
     <div className="mx-auto flex min-h-svh w-full max-w-2xl flex-col">

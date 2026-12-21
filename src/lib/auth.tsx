@@ -4,7 +4,10 @@ import { apiFetch } from '@/lib/api'
 import { applyCompanySettings } from '@/lib/company'
 import { getCompanySettings } from '@/lib/settings'
 
-export type Role = 'admin' | 'technicien'
+export type Role = 'admin' | 'secretariat' | 'technicien'
+
+// Administrateur ou secrétariat : voient toute l'équipe (pas seulement leurs fiches).
+export const isStaffRole = (role: Role | null | undefined) => role === 'admin' || role === 'secretariat'
 
 export interface PseSession {
   sessionId: string
@@ -21,6 +24,10 @@ export interface PseSession {
   phone: string | null
   // Code d'équipe donné à l'inscription (lien d'invitation), pas encore appliqué.
   pendingJoinCode?: string | null
+  // Autorisations du compte (admin : toutes ; secrétariat : celles que l'administrateur a ouvertes).
+  permissions?: string[]
+  // Plafond de remise / majoration (% du HT) d'un compte secrétariat.
+  maxDiscount?: number | null
 }
 
 interface AuthContextValue {
@@ -59,6 +66,22 @@ const DEMO_SESSIONS: Record<Role, PseSession> = {
     lastName: '',
     email: null,
     phone: null,
+  },
+  secretariat: {
+    sessionId: 'demo-secretariat',
+    username: 'demo.secretariat',
+    role: 'secretariat',
+    teamId: 'demo-team',
+    technicienId: null,
+    technicienFirstName: null,
+    technicienLastName: null,
+    label: 'Démo Secrétariat',
+    firstName: 'Démo',
+    lastName: 'Secrétariat',
+    email: null,
+    phone: null,
+    permissions: ['documents', 'discount', 'interventions', 'dispatch', 'calls', 'clients'],
+    maxDiscount: 10,
   },
   technicien: {
     sessionId: 'demo-technicien',
@@ -154,13 +177,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const check = async () => {
       try {
-        const { active, teamSuspended: teamSusp } = await apiFetch<{ active: boolean; teamSuspended: boolean }>(
+        const res = await apiFetch<{ active: boolean; teamSuspended: boolean; role?: Role; permissions?: string[]; maxDiscount?: number | null }>(
           '/api/auth/session/active',
           { sessionId: session.sessionId },
         )
         if (!cancelled) {
-          setSuspended(!active)
-          setTeamSuspended(teamSusp)
+          setSuspended(!res.active)
+          setTeamSuspended(res.teamSuspended)
+          // L'administrateur a changé le rôle ou les autorisations : l'écran suit sans reconnexion.
+          if (res.active && res.role && (res.role !== session.role || JSON.stringify(res.permissions ?? []) !== JSON.stringify(session.permissions ?? []) || (res.maxDiscount ?? null) !== (session.maxDiscount ?? null))) {
+            updateSession({ ...session, role: res.role, permissions: res.permissions ?? [], maxDiscount: res.maxDiscount ?? null })
+          }
         }
       } catch {
         // erreur réseau : on ne bascule pas en "veille" pour autant
@@ -198,6 +225,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+// Ce que le compte connecté peut faire : l'administrateur a tout ; un compte secrétariat a les autorisations
+// que l'administrateur lui a ouvertes ; un technicien n'a que ses propres fiches (aucune de ces autorisations).
+export function useAccess() {
+  const { session } = useAuth()
+  const role = session?.role ?? null
+  const isAdmin = role === 'admin'
+  const isSecretary = role === 'secretariat'
+  const granted = session?.permissions ?? []
+  const can = (key: string) => isAdmin || (isSecretary && granted.includes(key))
+  return { role, isAdmin, isSecretary, isStaff: isAdmin || isSecretary, can }
 }
 
 export function useAuth() {

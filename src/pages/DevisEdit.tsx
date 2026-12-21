@@ -425,7 +425,7 @@ export default function DevisEdit() {
           {tab === 'modifier' && (
             <>
               {/* Admin : toutes les infos de la fiche d'origine, repliées. */}
-              {session?.role === 'admin' && doc.intervention_id && <InterventionContext interventionId={doc.intervention_id} />}
+              {(session?.role === 'admin' || session?.role === 'secretariat') && doc.intervention_id && <InterventionContext interventionId={doc.intervention_id} />}
               <Card>
                 <CardContent className="flex items-start justify-between gap-2">
                   <div>

@@ -21,6 +21,9 @@ import {
 } from '../emailTracking.mjs'
 import { broadcast } from '../events.mjs'
 import { matchUnlinkedDocuments } from '../documentMatch.mjs'
+import { audit, auditCollapse } from '../audit.mjs'
+import { fixPostal } from '../postalFix.mjs'
+import { can, maxDiscount, requirePermission } from '../permissions.mjs'
 import { rateLimit } from '../rateLimit.mjs'
 import { wrapEmail, ctaButton, payButton, fallbackLink, fillEmailText, DEFAULT_EMAIL_TEXTS } from '../emailTemplates.mjs'
 import { paymentLinkForDocument } from '../paymentLinks.mjs'
@@ -159,6 +162,8 @@ function emailHtml({ greeting, intro, ctaLabel, ctaLink, payLabel, payLink, outr
 function canAccess(caller, sessionId, doc) {
   if (doc.team_id !== caller.team_id) return false
   if (caller.role === 'admin') return true
+  // Secrétariat : toute l'équipe, tant que l'administrateur lui laisse « Devis et factures ».
+  if (caller.role === 'secretariat') return can(caller, 'documents')
   if (doc.created_by === sessionId) return true
   if (doc.technicien_id && doc.technicien_id === caller.technicien_id) return true
   if (doc.intervention_id) {
@@ -167,6 +172,34 @@ function canAccess(caller, sessionId, doc) {
   }
   return false
 }
+
+// Voit tous les documents de l'équipe : l'administrateur, et le secrétariat s'il en a l'autorisation.
+const teamWide = (caller) => caller.role === 'admin' || (caller.role === 'secretariat' && can(caller, 'documents'))
+
+// Un document a-t-il déjà quitté la maison ? (envoyé au client par e-mail, signé ou payé) : ses montants
+// ne bougent alors plus qu'avec l'autorisation « Modifier les montants d'un document déjà envoyé ».
+function alreadySent(doc) {
+  if (doc.signed_at || doc.status === 'signe' || doc.status === 'payee') return true
+  return Boolean(db.prepare("SELECT 1 FROM document_emails WHERE document_id = ? AND status = 'envoye' LIMIT 1").get(doc.id))
+}
+
+// Remise / majoration d'un compte secrétariat : refusée sans l'autorisation, ou au-delà du plafond
+// (en % du montant HT). Un administrateur n'a aucune limite ; un technicien reste comme avant.
+function discountError(caller, items, discountType, discountValue) {
+  if (caller.role !== 'secretariat' || !Number(discountValue)) return null
+  if (!can(caller, 'discount')) return 'Tu n’as pas l’autorisation d’accorder une remise ou une majoration : demande à l’administrateur.'
+  const ht = items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0)
+  const amount = Math.abs(discountType === 'percent' ? ht * (Number(discountValue) / 100) : Number(discountValue))
+  const percent = ht > 0 ? (amount / ht) * 100 : 100
+  const max = maxDiscount(caller)
+  return percent > max + 0.0001
+    ? `Remise ou majoration de ${percent.toFixed(0)} % : au-delà de ton plafond (${max} %). À faire valider par l'administrateur.`
+    : null
+}
+
+const euroText = (n) => `${n.toFixed(2).replace('.', ',')} €`
+const docLabel = (d) => `${d.kind === 'devis' ? 'le devis' : 'la facture'} ${d.number}`
+const docOf = (d) => `${d.kind === 'devis' ? 'du devis' : 'de la facture'} ${d.number}`
 
 // Adresse de l'app vue du client (https derrière le proxy de l'hébergeur) — pour
 // les liens de paiement, qui doivent toujours être en https en production.
@@ -254,6 +287,20 @@ documentsRouter.post('/:id/sign', (req, res) => {
 
 documentsRouter.use(requireAuth)
 
+// Un compte secrétariat sans « Devis et factures » n'a accès qu'à ce que ses autres autorisations demandent
+// (fichier clients, documents d'une fiche).
+documentsRouter.use((req, res, next) => {
+  const c = req.caller
+  if (c.role !== 'secretariat' || can(c, 'documents')) return next()
+  const ok =
+    req.path === '/clients' || req.path === '/search-clients'
+      ? can(c, 'clients')
+      : req.path.startsWith('/by-intervention/')
+        ? can(c, 'interventions')
+        : false
+  return ok ? next() : res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+})
+
 documentsRouter.post('/:id/relance', externalActionLimiter, async (req, res) => {
   const doc = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture'").get(req.params.id)
   if (!doc) return res.status(404).json({ error: 'Facture introuvable' })
@@ -285,6 +332,7 @@ documentsRouter.post('/:id/relance', externalActionLimiter, async (req, res) => 
     })
     db.prepare('UPDATE documents SET relance_count = relance_count + 1, last_relance_at = ? WHERE id = ?').run(now(), doc.id)
     finishEmail(emailId)
+    audit(req, { action: 'document.relance', entity: 'document', id: doc.id, summary: `Relance ${docOf(doc)} (${euroText(totalTTC(doc))})` })
     res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(doc.id)))
   } catch (e) {
     finishEmail(emailId, e)
@@ -360,6 +408,7 @@ documentsRouter.post('/:id/email', externalActionLimiter, async (req, res) => {
       attachments: [{ filename: `${doc.number}.pdf`, content: pdfBuffer }],
     })
     finishEmail(emailId)
+    audit(req, { action: 'document.send', entity: 'document', id: doc.id, summary: `Envoi ${docOf(doc)} à ${doc.email} (${euroText(totalTTC(doc))})` })
     res.json({ ok: true, emailId })
   } catch (e) {
     finishEmail(emailId, e)
@@ -381,7 +430,7 @@ documentsRouter.get('/', (req, res) => {
   // La liste affiche la ville de chaque document : la sienne, sinon celle de sa fiche
   // (la plupart des devis/factures n'ont pas de ville propre mais viennent d'une fiche).
   const rows =
-    req.caller.role === 'admin'
+    teamWide(req.caller)
       ? db
           .prepare(
             `SELECT d.*, COALESCE(NULLIF(d.city, ''), i.city) AS list_city FROM documents d
@@ -403,7 +452,7 @@ documentsRouter.get('/', (req, res) => {
 
 documentsRouter.get('/unpaid', (req, res) => {
   const rows =
-    req.caller.role === 'admin'
+    teamWide(req.caller)
       ? db
           .prepare(
             "SELECT * FROM documents WHERE kind = 'facture' AND status = 'emise' AND team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC",
@@ -429,7 +478,7 @@ documentsRouter.get('/by-intervention/:interventionId', (req, res) => {
   if (!intervention || intervention.team_id !== req.caller.team_id) {
     return res.status(404).json({ error: 'Intervention introuvable' })
   }
-  if (req.caller.role !== 'admin' && intervention.technicien_id !== req.caller.technicien_id) {
+  if (!(teamWide(req.caller) || (req.caller.role === 'secretariat' && can(req.caller, 'interventions'))) && intervention.technicien_id !== req.caller.technicien_id) {
     return res.status(403).json({ error: 'Accès refusé' })
   }
 
@@ -454,7 +503,7 @@ documentsRouter.get('/by-intervention/:interventionId', (req, res) => {
 // même client ; à défaut, nom + adresse) pour un suivi de la relation client
 // dans le temps, pas juste document par document. Admin uniquement : c'est
 // une vue transverse sur toute l'activité, pas un besoin terrain technicien.
-documentsRouter.get('/clients', requireAdmin, (req, res) => {
+documentsRouter.get('/clients', requirePermission('clients'), (req, res) => {
   const rows = db
     .prepare('SELECT * FROM documents WHERE team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC')
     .all(req.caller.team_id)
@@ -514,7 +563,7 @@ documentsRouter.get('/search-clients', (req, res) => {
   if (!q) return res.json([])
 
   const rows =
-    req.caller.role === 'admin'
+    teamWide(req.caller)
       ? db.prepare('SELECT * FROM documents WHERE team_id = ? AND deleted_at IS NULL ORDER BY created_at DESC').all(req.caller.team_id)
       : db
           .prepare(
@@ -603,7 +652,7 @@ documentsRouter.get('/:id/converted-to', (req, res) => {
 // « Génération automatique » (admin) : brouillon de devis à partir du message
 // d'un technicien — rien n'est enregistré ici, le devis est créé ensuite par
 // la route de création habituelle, une fois relu.
-documentsRouter.post('/ai-draft', requireAdmin, externalActionLimiter, async (req, res) => {
+documentsRouter.post('/ai-draft', requirePermission('documents'), externalActionLimiter, async (req, res) => {
   try {
     res.json(await draftDevisFromText(req.caller.team_id, req.body?.text, req.body?.catalog))
   } catch (e) {
@@ -634,6 +683,9 @@ documentsRouter.post('/', (req, res) => {
     }
   }
 
+  const discountProblem = discountError(req.caller, validItems(b.items ?? []), b.discountType === 'percent' ? 'percent' : 'amount', b.discountValue)
+  if (discountProblem) return res.status(403).json({ error: discountProblem })
+
   const kind = b.kind === 'facture' ? 'facture' : 'devis'
   const status = kind === 'facture' ? 'emise' : 'brouillon'
   const id = uuid()
@@ -654,7 +706,7 @@ documentsRouter.post('/', (req, res) => {
     b.clientLastName ?? '',
     b.phone ?? null,
     b.address ?? null,
-    b.postalCode ?? null,
+    fixPostal(req.caller.team_id, b.city, b.postalCode) ?? null,
     b.city ?? null,
     b.email ?? null,
     items,
@@ -680,11 +732,13 @@ documentsRouter.post('/', (req, res) => {
   // technicien/secteur (calculées sur le statut de l'intervention, pas sur
   // l'existence de la facture) alors que le client a bien été facturé.
   if (kind === 'facture' && b.interventionId) {
-    db.prepare("UPDATE interventions SET status = 'facturee' WHERE id = ?").run(b.interventionId)
+    db.prepare("UPDATE interventions SET status = 'facturee', completed_at = COALESCE(completed_at, ?) WHERE id = ?").run(now(), b.interventionId)
   }
 
+  const created = db.prepare('SELECT * FROM documents WHERE id = ?').get(id)
+  audit(req, { action: 'document.create', entity: 'document', id, summary: `Création ${docOf(created)} (${euroText(totalTTC(created))})`, details: { total: totalTTC(created) } })
   broadcast('documents_changed', {}, req.caller.team_id)
-  res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(id)))
+  res.json(toApi(created))
 })
 
 documentsRouter.patch('/:id', (req, res) => {
@@ -693,6 +747,30 @@ documentsRouter.patch('/:id', (req, res) => {
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Document introuvable' })
   }
+
+  // Montants : ce qui change le total (articles, TVA, remise). Un compte secrétariat ne le touche pas sur un
+  // document déjà envoyé / signé / payé, et sa remise reste sous son plafond.
+  const oldItems = JSON.parse(existing.items)
+  const newItems = b.items ? validItems(b.items) : oldItems
+  const newDiscountType = b.discountType === 'percent' || b.discountType === 'amount' ? b.discountType : existing.discount_type
+  const newDiscountValue = b.discountValue ?? existing.discount_value
+  const newVat = b.vatRate ?? existing.vat_rate
+  const moneyChanged =
+    JSON.stringify(newItems) !== JSON.stringify(oldItems) ||
+    Number(newVat) !== Number(existing.vat_rate) ||
+    newDiscountType !== existing.discount_type ||
+    Number(newDiscountValue) !== Number(existing.discount_value)
+  if (req.caller.role === 'secretariat' && moneyChanged) {
+    if (alreadySent(existing) && !can(req.caller, 'documents_sent')) {
+      return res.status(403).json({
+        error: 'Ce document est déjà envoyé : seules les coordonnées du client peuvent être corrigées. Pour changer les montants, demande à l’administrateur.',
+      })
+    }
+    const discountChanged = newDiscountType !== existing.discount_type || Number(newDiscountValue) !== Number(existing.discount_value)
+    const problem = discountChanged ? discountError(req.caller, newItems, newDiscountType, newDiscountValue) : null
+    if (problem) return res.status(403).json({ error: problem })
+  }
+  const totalBefore = totalTTC(existing)
 
   db.prepare(
     `UPDATE documents SET client_first_name=?, client_last_name=?, phone=?, address=?, postal_code=?, city=?, email=?,
@@ -703,7 +781,7 @@ documentsRouter.patch('/:id', (req, res) => {
     b.clientLastName ?? existing.client_last_name,
     b.phone ?? existing.phone,
     b.address ?? existing.address,
-    b.postalCode ?? existing.postal_code,
+    fixPostal(existing.team_id, b.city ?? existing.city, b.postalCode ?? existing.postal_code),
     b.city ?? existing.city,
     b.email ?? existing.email,
     b.items ? JSON.stringify(validItems(b.items)) : existing.items,
@@ -719,9 +797,21 @@ documentsRouter.patch('/:id', (req, res) => {
     req.params.id,
   )
 
+  const updatedDoc = db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)
+  if (moneyChanged) {
+    const totalAfter = totalTTC(updatedDoc)
+    // Un document déjà envoyé dont le montant change est ce qu'on veut retrouver ensuite : toujours tracé.
+    auditCollapse(req, {
+      action: alreadySent(existing) ? 'document.amount_after_send' : 'document.update',
+      entity: 'document',
+      id: existing.id,
+      summary: (first) => `Modification ${docOf(existing)} : ${euroText(first ?? totalBefore)} → ${euroText(totalAfter)}`,
+      details: { before: totalBefore, after: totalAfter },
+    })
+  }
   // Les autres appareils (liste des devis/factures, fiche client, tableaux de bord…) se mettent à jour.
   broadcast('documents_changed', {}, existing.team_id)
-  res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
+  res.json(toApi(updatedDoc))
 })
 
 documentsRouter.post('/:id/convert', (req, res) => {
@@ -767,7 +857,7 @@ documentsRouter.post('/:id/convert', (req, res) => {
   setDocumentTechnicien(id, documentTechnicien(req.caller, devis.intervention_id, devis.technicien_id))
 
   if (devis.intervention_id) {
-    db.prepare("UPDATE interventions SET status = 'facturee' WHERE id = ?").run(devis.intervention_id)
+    db.prepare("UPDATE interventions SET status = 'facturee', completed_at = COALESCE(completed_at, ?) WHERE id = ?").run(now(), devis.intervention_id)
   }
 
   const facture = db.prepare('SELECT * FROM documents WHERE id = ?').get(id)
@@ -782,11 +872,17 @@ documentsRouter.post('/:id/convert', (req, res) => {
     { document_id: facture.id },
   )
 
+  audit(req, { action: 'document.convert', entity: 'document', id: facture.id, summary: `Facture ${facture.number} créée depuis le devis ${devis.number} (${euroText(totalTTC(facture))})` })
   broadcast('documents_changed', {}, facture.team_id)
   res.json(toApi(facture))
 })
 
 documentsRouter.post('/:id/pay', (req, res) => {
+  // Marquer « payée » à la main (espèces, chèque…) est ce qui permet de faire disparaître de l'argent :
+  // réservé à l'administrateur, sauf autorisation expresse donnée à un compte secrétariat.
+  if (req.caller.role === 'secretariat' && !can(req.caller, 'mark_paid')) {
+    return res.status(403).json({ error: 'Seul l’administrateur peut marquer une facture comme payée. Un paiement PayPal se marque tout seul.' })
+  }
   const { paymentMethod, paidAt } = req.body ?? {}
   const existing = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL").get(req.params.id)
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
@@ -800,6 +896,7 @@ documentsRouter.post('/:id/pay', (req, res) => {
   const paidAtIso = paidAt ? `${paidAt}T12:00:00.000Z` : now()
 
   db.prepare("UPDATE documents SET status='payee', paid_at=?, payment_method=? WHERE id=?").run(paidAtIso, paymentMethod, req.params.id)
+  audit(req, { action: 'document.pay', entity: 'document', id: existing.id, summary: `Paiement enregistré à la main sur la facture ${existing.number} (${euroText(totalTTC(existing))}, ${paymentMethod || 'moyen non précisé'})`, details: { method: paymentMethod ?? null } })
 
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
@@ -808,12 +905,16 @@ documentsRouter.post('/:id/pay', (req, res) => {
 // Annule un paiement enregistré par erreur — remet la facture à "emise",
 // efface la date/le moyen de paiement.
 documentsRouter.post('/:id/unpay', (req, res) => {
+  if (req.caller.role === 'secretariat' && !can(req.caller, 'mark_paid')) {
+    return res.status(403).json({ error: 'Seul l’administrateur peut annuler un paiement.' })
+  }
   const existing = db.prepare("SELECT * FROM documents WHERE id = ? AND kind = 'facture' AND deleted_at IS NULL").get(req.params.id)
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Facture introuvable' })
   }
 
   db.prepare("UPDATE documents SET status='emise', paid_at=NULL, payment_method=NULL WHERE id=?").run(req.params.id)
+  audit(req, { action: 'document.unpay', entity: 'document', id: existing.id, summary: `Paiement annulé sur la facture ${existing.number} (${euroText(totalTTC(existing))})` })
 
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
@@ -886,7 +987,9 @@ documentsRouter.delete('/:id', (req, res) => {
       now(),
       req.params.id,
     )
+    if (!isEmpty) audit(req, { action: 'document.delete', entity: 'document', id: existing.id, summary: `Suppression ${docOf(existing)} (${euroText(totalTTC(existing))})` })
   } else {
+    audit(req, { action: 'document.delete_request', entity: 'document', id: existing.id, summary: `Demande de suppression ${docOf(existing)} (${euroText(totalTTC(existing))})` })
     db.prepare('UPDATE documents SET deletion_requested_at = ?, deletion_requested_by = ? WHERE id = ?').run(
       now(),
       req.sessionId,
@@ -904,6 +1007,11 @@ documentsRouter.post('/:id/cancel-deletion-request', (req, res) => {
   if (!existing || !canAccess(req.caller, req.sessionId, existing)) {
     return res.status(404).json({ error: 'Aucune demande de suppression en cours' })
   }
+  // Annuler une demande de suppression : son auteur, ou l'administrateur (qui la refuse). Un compte
+  // secrétariat ne peut pas faire disparaître la demande d'un technicien.
+  if (req.caller.role !== 'admin' && existing.deletion_requested_by !== req.sessionId) {
+    return res.status(403).json({ error: 'Seul l’administrateur ou l’auteur de la demande peut l’annuler.' })
+  }
   db.prepare('UPDATE documents SET deletion_requested_at = NULL, deletion_requested_by = NULL WHERE id = ?').run(req.params.id)
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json(toApi(db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.id)))
@@ -920,6 +1028,7 @@ documentsRouter.post('/:id/confirm-deletion', requireAdmin, (req, res) => {
     now(),
     req.params.id,
   )
+  audit(req, { action: 'document.delete', entity: 'document', id: existing.id, summary: `Suppression confirmée ${docOf(existing)} (${euroText(totalTTC(existing))})` })
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json({ ok: true })
 })
@@ -961,6 +1070,7 @@ documentsRouter.delete('/:id/permanent', requireAdmin, (req, res) => {
     .get(req.params.id, req.caller.team_id)
   if (!existing) return res.status(404).json({ error: 'Document introuvable dans la corbeille' })
   db.prepare('DELETE FROM documents WHERE id = ?').run(req.params.id)
+  audit(req, { action: 'document.permanent_delete', entity: 'document', id: existing.id, summary: `Suppression définitive ${docOf(existing)} (${euroText(totalTTC(existing))})` })
   broadcast('documents_changed', {}, req.caller.team_id)
   res.json({ ok: true })
 })
