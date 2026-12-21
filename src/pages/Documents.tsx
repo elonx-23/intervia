@@ -220,8 +220,10 @@ export function Documents({ kind }: { kind: DocumentKind }) {
       title={isDesktop ? (kind === 'devis' ? 'Devis' : 'Factures') : ''}
       toolbar={
         <>
-          <div className="flex-1 lg:max-w-md">
+          <div className="min-w-0 flex-1 lg:max-w-md">
             <SegmentedControl
+              compact
+              className="h-11 lg:h-10"
               value={filter}
               onChange={(v) => setFilter(v as DevisFilter | FactureFilter)}
               options={
