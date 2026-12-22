@@ -29,7 +29,7 @@ export function assignmentText(name, trade, address) {
 // Date prévue d'une fiche : le prochain passage à venir, sinon le dernier passé encore « prévu ».
 export function scheduleOf(interventionId) {
   const rows = db
-    .prepare(`SELECT id, starts_at, all_day FROM agenda_events WHERE intervention_id = ? AND status = 'prevu' AND kind IN (${VISITS}) ORDER BY starts_at`)
+    .prepare(`SELECT id, starts_at, all_day, client_relance_at FROM agenda_events WHERE intervention_id = ? AND status = 'prevu' AND kind IN (${VISITS}) ORDER BY starts_at`)
     .all(interventionId)
   const today = parisDay(now())
   return rows.find((r) => parisDay(r.starts_at) >= today) ?? rows[rows.length - 1] ?? null

@@ -21,6 +21,7 @@ export const PERMISSIONS = [
   { key: 'interventions', label: 'Créer et modifier des fiches', hint: 'Créer et modifier les fiches d’intervention', secretariat: true, technicien: false },
   { key: 'dispatch', label: 'Distribution des fiches', hint: 'Attribuer ou réattribuer à un technicien, envoyer sur WhatsApp', secretariat: true, technicien: false },
   { key: 'planning', label: 'Agenda de l’entreprise', hint: 'Voir et planifier les rendez-vous, poses et relances de tous', secretariat: true, technicien: false },
+  { key: 'client_relance', label: 'Relancer les clients', hint: 'Envoyer le message de confirmation d’un rendez-vous (WhatsApp, SMS, e-mail)', secretariat: true, technicien: false },
   { key: 'calls', label: 'Appels reçus', hint: 'Journal, écoute, résumés, clients à rappeler', secretariat: true, technicien: false },
   { key: 'clients', label: 'Fichier clients', hint: 'Consulter et rechercher', secretariat: true, technicien: false },
   { key: 'stats', label: 'Chiffre d’affaires et statistiques', hint: 'Tableau de bord, statistiques, villes de l’entreprise', secretariat: false, technicien: false },

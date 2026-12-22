@@ -24,11 +24,12 @@ const BG_COLOR = '#f3f4f6'
 // rapport) — seule l'entreprise émettrice apparaît, jamais le nom du logiciel.
 // Sans `brandName` (emails de compte : inscription, mot de passe), l'en-tête
 // reste celui d'Intervia.
-export function wrapEmail({ preheader, bodyHtml, brandName }) {
+export function wrapEmail({ preheader, bodyHtml, brandName, replyable = false }) {
   const forClient = brandName !== undefined
   const header = forClient ? escapeHtml(brandName) : 'Intervia'
+  // `replyable` : l'email porte une adresse de réponse (celle de l'entreprise) — le client peut répondre.
   const footer = forClient
-    ? `Cet email vous a été envoyé automatiquement${brandName ? ` par ${escapeHtml(brandName)}` : ''} — merci de ne pas y répondre directement.`
+    ? `Cet email vous a été envoyé${replyable ? '' : ' automatiquement'}${brandName ? ` par ${escapeHtml(brandName)}` : ''} — ${replyable ? 'vous pouvez y répondre directement.' : 'merci de ne pas y répondre directement.'}`
     : 'Cet email a été envoyé automatiquement par Intervia — merci de ne pas y répondre directement.'
   return `
     <div style="background: ${BG_COLOR}; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;">
@@ -72,7 +73,7 @@ export function fallbackLink(link) {
     </p>`
 }
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
 

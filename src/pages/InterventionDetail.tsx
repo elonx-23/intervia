@@ -1,4 +1,4 @@
-import { CalendarDays, CalendarPlus, Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming } from 'lucide-react'
+import { CalendarDays, CalendarPlus, Check, ChevronRight, Copy, FileText, KeyRound, MapPin, Navigation, Phone, PhoneIncoming, Send } from 'lucide-react'
 import * as React from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 
@@ -33,6 +33,8 @@ import {
   totalTTC,
   type PseDocument,
 } from '@/lib/documents'
+import { RelanceDialog } from '@/components/agenda/RelanceDialog'
+import { useCanRelance } from '@/hooks/useCanRelance'
 import { agendaLink, scheduledText } from '@/lib/agenda'
 import { friendlyError } from '@/lib/errors'
 import {
@@ -57,6 +59,9 @@ export default function InterventionDetail() {
   const canPlan = isAdmin || can('planning')
   const canEdit = can('interventions')
   const canDispatch = can('dispatch')
+  const canRelance = useCanRelance()
+  // Le rendez-vous dont on relance le client (message de confirmation).
+  const [relanceId, setRelanceId] = React.useState<string | null>(null)
   const [creatingDevis, setCreatingDevis] = React.useState(false)
 
   const [intervention, setIntervention] = React.useState<Intervention | null>(null)
@@ -339,19 +344,28 @@ export default function InterventionDetail() {
         </div>
 
         {intervention.scheduled_at && !['terminee', 'validee', 'facturee'].includes(intervention.status) && (
-          <Link
-            to={`/agenda?evenement=${intervention.scheduled_event_id}`}
-            className="flex items-center gap-3 rounded-2xl bg-primary/5 p-3"
-          >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <CalendarDays className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs text-muted-foreground">Passage prévu</span>
-              <span className="block text-sm font-semibold first-letter:uppercase">{scheduledText(intervention.scheduled_at, Boolean(intervention.scheduled_all_day))}</span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </Link>
+          <div className="flex flex-col gap-2 rounded-2xl bg-primary/5 p-3">
+            <Link to={`/agenda?evenement=${intervention.scheduled_event_id}`} className="flex items-center gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <CalendarDays className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs text-muted-foreground">Passage prévu</span>
+                <span className="block text-sm font-semibold first-letter:uppercase">{scheduledText(intervention.scheduled_at, Boolean(intervention.scheduled_all_day))}</span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
+            {canRelance && intervention.scheduled_event_id && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <Button type="button" variant="outline" size="sm" onClick={() => setRelanceId(intervention.scheduled_event_id ?? null)}>
+                  <Send className="size-4" /> Relancer le client
+                </Button>
+                <span className="text-xs text-muted-foreground">
+                  {intervention.scheduled_relance_at ? `Relancé ${scheduledText(intervention.scheduled_relance_at, false)}` : 'Confirme l’heure et l’adresse avec lui.'}
+                </span>
+              </div>
+            )}
+          </div>
         )}
 
         {canDispatch && <WhatsAppShareStatus intervention={intervention} refreshKey={shareKey} />}
@@ -658,6 +672,7 @@ export default function InterventionDetail() {
 
         {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
+      <RelanceDialog eventId={relanceId} onOpenChange={(o) => !o && setRelanceId(null)} onDone={() => id && session && getIntervention(session.sessionId, id).then(setIntervention).catch(() => {})} />
     </Page>
   )
 }

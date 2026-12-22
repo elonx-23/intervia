@@ -1,4 +1,4 @@
-import { BellRing, Check, MapPin, Plus, User } from 'lucide-react'
+import { BellRing, Check, MapPin, Plus, Send, User } from 'lucide-react'
 import * as React from 'react'
 
 import { DOT_BG, KIND_ICON, SOFT_BG } from '@/components/agenda/kinds'
@@ -17,8 +17,10 @@ import {
   layoutColumns,
   minutesOnDay,
   monthGrid,
+  relanceText,
   sameDay,
   startOfDay,
+  VISIT_KINDS,
   ymd,
   type AgendaEvent,
 } from '@/lib/agenda'
@@ -46,14 +48,20 @@ export function EventRow({
   event: e,
   onOpen,
   onToggleDone,
+  onRelance,
 }: {
   event: AgendaEvent
   onOpen: (e: AgendaEvent) => void
   onToggleDone: (e: AgendaEvent) => void
+  // Présent : la personne peut relancer le client (message de confirmation du rendez-vous).
+  onRelance?: (e: AgendaEvent) => void
 }) {
   const kind = kindInfo(e.kind)
   const Icon = KIND_ICON[e.kind]
   const place = [e.clientName, e.location].filter(Boolean).join(' · ')
+  const relancable = Boolean(onRelance) && VISIT_KINDS.includes(e.kind) && e.status === 'prevu'
+  // Un rendez-vous dans les deux jours que le client n'a pas encore confirmé.
+  const toConfirm = relancable && !e.clientRelanceAt && Date.parse(e.startsAt) - Date.now() < 48 * 3600000
   return (
     <div className={cn('flex items-center gap-2 rounded-2xl border border-border/70 bg-card py-2.5 pr-3 pl-2.5', faded(e))}>
       <button type="button" onClick={() => onOpen(e)} className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -73,13 +81,37 @@ export function EventRow({
               <span className="truncate">{place}</span>
             </span>
           )}
-          {e.technicienName && (
-            <Badge variant="slate" className="mt-1">
-              <User /> {e.technicienName}
-            </Badge>
+          {(e.technicienName || (relancable && (e.clientRelanceAt || toConfirm))) && (
+            <span className="mt-1 flex flex-wrap items-center gap-1">
+              {e.technicienName && (
+                <Badge variant="slate">
+                  <User /> {e.technicienName}
+                </Badge>
+              )}
+              {relancable && e.clientRelanceAt && (
+                <Badge variant="green">
+                  <Check /> Client relancé · {relanceText(e)}
+                </Badge>
+              )}
+              {toConfirm && <Badge variant="amber">À confirmer avec le client</Badge>}
+            </span>
           )}
         </span>
       </button>
+      {relancable && (
+        <button
+          type="button"
+          onClick={() => onRelance?.(e)}
+          aria-label={e.clientRelanceAt ? 'Relancer le client à nouveau' : 'Relancer le client'}
+          title="Relancer le client : confirmer l’heure et l’adresse"
+          className={cn(
+            'flex size-8 shrink-0 items-center justify-center rounded-full border transition-colors',
+            e.clientRelanceAt ? 'border-transparent bg-tone-green-soft text-tone-green-ink' : 'border-input text-muted-foreground hover:border-primary hover:text-primary',
+          )}
+        >
+          <Send className="size-4" />
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onToggleDone(e)}
@@ -103,12 +135,14 @@ export function DayPanel({
   onOpen,
   onToggleDone,
   onCreate,
+  onRelance,
 }: {
   day: Date
   events: AgendaEvent[]
   onOpen: (e: AgendaEvent) => void
   onToggleDone: (e: AgendaEvent) => void
   onCreate: (day: Date) => void
+  onRelance?: (e: AgendaEvent) => void
 }) {
   const list = eventsOnDay(events, day)
   return (
@@ -124,7 +158,7 @@ export function DayPanel({
       ) : (
         <div className="flex flex-col gap-2">
           {list.map((e) => (
-            <EventRow key={e.id} event={e} onOpen={onOpen} onToggleDone={onToggleDone} />
+            <EventRow key={e.id} event={e} onOpen={onOpen} onToggleDone={onToggleDone} onRelance={onRelance} />
           ))}
         </div>
       )}
@@ -392,11 +426,13 @@ export function ListView({
   onOpen,
   onToggleDone,
   onCreate,
+  onRelance,
 }: {
   events: AgendaEvent[]
   onOpen: (e: AgendaEvent) => void
   onToggleDone: (e: AgendaEvent) => void
   onCreate: () => void
+  onRelance?: (e: AgendaEvent) => void
 }) {
   const groups = React.useMemo(() => {
     const map = new Map<string, AgendaEvent[]>()
@@ -433,7 +469,7 @@ export function ListView({
             </h2>
             <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2">
               {list.map((e) => (
-                <EventRow key={e.id} event={e} onOpen={onOpen} onToggleDone={onToggleDone} />
+                <EventRow key={e.id} event={e} onOpen={onOpen} onToggleDone={onToggleDone} onRelance={onRelance} />
               ))}
             </div>
           </section>

@@ -48,6 +48,7 @@ function toApi(row) {
     scheduled_at: s?.starts_at ?? null,
     scheduled_all_day: Boolean(s?.all_day),
     scheduled_event_id: s?.id ?? null,
+    scheduled_relance_at: s?.client_relance_at ?? null,
   }
 }
 

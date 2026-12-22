@@ -3,12 +3,14 @@ import * as React from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { EventDialog, type EventPrefill } from '@/components/agenda/EventDialog'
+import { RelanceDialog } from '@/components/agenda/RelanceDialog'
 import { DayPanel, ListView, MonthView, TimeGrid } from '@/components/agenda/views'
 import { Loader } from '@/components/Loader'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useCanRelance } from '@/hooks/useCanRelance'
 import { useIsDesktop } from '@/hooks/useIsDesktop'
 import { useLiveEvents } from '@/hooks/useLiveEvents'
 import {
@@ -81,6 +83,9 @@ export default function Agenda() {
   const [techFilter, setTechFilter] = React.useState(ALL)
   const [kindFilter, setKindFilter] = React.useState<AgendaKind | typeof ALL>(ALL)
   const [dialog, setDialog] = React.useState<{ event: AgendaEvent | null; prefill?: EventPrefill } | null>(null)
+  // Le rendez-vous dont on relance le client (message de confirmation).
+  const [relanceId, setRelanceId] = React.useState<string | null>(null)
+  const canRelance = useCanRelance()
   const loaded = React.useRef(false)
 
   const range = React.useMemo(() => rangeFor(view, cursor), [view, cursor])
@@ -266,7 +271,7 @@ export default function Agenda() {
         {events && shown === 'mois' && (
           <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
             <MonthView month={cursor} events={visible} selected={selected} onSelect={setSelected} onOpen={open} />
-            <DayPanel day={selected} events={visible} onOpen={open} onToggleDone={toggleDone} onCreate={create} />
+            <DayPanel day={selected} events={visible} onOpen={open} onToggleDone={toggleDone} onCreate={create} onRelance={canRelance ? (e) => setRelanceId(e.id) : undefined} />
           </div>
         )}
         {events && (shown === 'semaine' || shown === 'jour') && (
@@ -286,7 +291,7 @@ export default function Agenda() {
             }
           />
         )}
-        {events && shown === 'liste' && <ListView events={visible} onOpen={open} onToggleDone={toggleDone} onCreate={() => create(cursor)} />}
+        {events && shown === 'liste' && <ListView events={visible} onOpen={open} onToggleDone={toggleDone} onCreate={() => create(cursor)} onRelance={canRelance ? (e) => setRelanceId(e.id) : undefined} />}
 
         {events && shown !== 'liste' && visible.length === 0 && (
           <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -301,6 +306,14 @@ export default function Agenda() {
         event={dialog?.event ?? null}
         prefill={dialog?.prefill}
         technicians={techs}
+        onRelance={
+          canRelance
+            ? (e) => {
+                setDialog(null)
+                setRelanceId(e.id)
+              }
+            : undefined
+        }
         onChanged={({ saved }) => {
           // On se place sur le jour de l'événement enregistré pour le voir tout de suite.
           if (saved) {
@@ -310,6 +323,7 @@ export default function Agenda() {
           load()
         }}
       />
+      <RelanceDialog eventId={relanceId} onOpenChange={(o) => !o && setRelanceId(null)} onDone={load} />
     </Page>
   )
 }

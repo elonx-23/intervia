@@ -29,6 +29,11 @@ export interface AgendaEvent {
   createdBy: string | null
   createdByName: string
   createdAt: string
+  // Relance du client (message de confirmation du rendez-vous).
+  clientRelanceCount: number
+  clientRelanceAt: string | null
+  clientRelanceVia: RelanceVia | null
+  clientRelanceBy: string
 }
 
 export interface AgendaInput {
@@ -56,6 +61,8 @@ export const KINDS: Array<{ value: AgendaKind; label: string; short: string; ton
   { value: 'rappel', label: 'Rappel', short: 'Rappel', tone: 'violet' },
   { value: 'autre', label: 'Autre', short: 'Autre', tone: 'slate' },
 ]
+// Les passages chez le client : eux se relancent pour confirmer l'heure et l'adresse.
+export const VISIT_KINDS: AgendaKind[] = ['intervention', 'pose', 'rdv']
 export const kindInfo = (k: AgendaKind) => KINDS.find((x) => x.value === k) ?? KINDS[KINDS.length - 1]
 
 // Avance du rappel : null = aucun rappel.
@@ -87,6 +94,33 @@ export const createAgendaEvent = (sessionId: string, input: AgendaInput) => apiF
 export const updateAgendaEvent = (sessionId: string, id: string, input: Partial<AgendaInput>) =>
   apiFetch<AgendaEvent>(`/api/agenda/${id}`, { method: 'PATCH', body: input, sessionId })
 export const deleteAgendaEvent = (sessionId: string, id: string) => apiFetch<{ ok: true }>(`/api/agenda/${id}`, { method: 'DELETE', sessionId })
+
+// ---------- Relance du client ----------
+export type RelanceVia = 'whatsapp' | 'whatsapp_lien' | 'sms' | 'email'
+export const RELANCE_VIA_LABEL: Record<RelanceVia, string> = { whatsapp: 'WhatsApp', whatsapp_lien: 'WhatsApp', sms: 'SMS', email: 'e-mail' }
+
+export interface RelanceDraft {
+  // Pourquoi ce rendez-vous ne se relance pas (annulé, passé…) ; null : il se relance.
+  problem: string | null
+  message: string
+  phone: string
+  email: string
+  // Le WhatsApp de l'entreprise est relié : le message peut partir tout seul.
+  whatsapp: boolean
+  // Pourquoi l'envoi d'e-mail n'est pas possible, s'il ne l'est pas.
+  mailIssue: string | null
+  last: { at: string; via: RelanceVia; by: string; count: number } | null
+}
+export const getRelanceDraft = (sessionId: string, id: string) => apiFetch<RelanceDraft>(`/api/agenda/${id}/relance`, { sessionId })
+export const sendRelance = (
+  sessionId: string,
+  id: string,
+  body: { channel: 'whatsapp' | 'email' | 'manuel'; message: string; phone?: string; email?: string; via?: 'whatsapp_lien' | 'sms' },
+) => apiFetch<AgendaEvent>(`/api/agenda/${id}/relance`, { method: 'POST', body, sessionId })
+
+// « WhatsApp aujourd'hui à 10:14 » — ce qui s'affiche une fois le client relancé.
+export const relanceText = (e: Pick<AgendaEvent, 'clientRelanceAt' | 'clientRelanceVia'>) =>
+  e.clientRelanceAt ? `${e.clientRelanceVia ? `${RELANCE_VIA_LABEL[e.clientRelanceVia]} ` : ''}${scheduledText(e.clientRelanceAt, false)}` : ''
 
 // ---------- Dates (toujours à l'heure de Paris) ----------
 // L'agenda est à l'heure des clients et des techniciens, quel que soit le réglage de l'appareil qui saisit.

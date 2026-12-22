@@ -7,6 +7,10 @@ import { broadcast } from '../events.mjs'
 import { can, seesAllFiches } from '../permissions.mjs'
 import { VISIT_KINDS, assignFiche, frenchWhen } from '../assignment.mjs'
 import { notifyTechnicien } from '../notify.mjs'
+import { isMailerConfigured, sendMail } from '../mailer.mjs'
+import { rateLimit } from '../rateLimit.mjs'
+import { confirmMailto, relanceContext, relanceEmailHtml, relanceMessage, relanceProblem, whenText } from '../rdvRelance.mjs'
+import { sendQueued, sessionStatus } from '../whatsappSession.mjs'
 
 // Agenda interne : rendez-vous, interventions et poses programmées, relances de paiement, rappels… avec un rappel
 // par notification à la personne qui a enregistré l'événement (et au technicien concerné).
@@ -41,6 +45,19 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_agenda_team_start ON agenda_events (team_id, starts_at);
   CREATE INDEX IF NOT EXISTS idx_agenda_remind ON agenda_events (remind_at, reminded_at);
 `)
+// Relance du client (message de confirmation du rendez-vous) : combien de fois, quand, comment, par qui.
+for (const ddl of [
+  'client_relance_count INTEGER NOT NULL DEFAULT 0',
+  'client_relance_at TEXT',
+  'client_relance_via TEXT',
+  'client_relance_by TEXT',
+]) {
+  try {
+    db.exec(`ALTER TABLE agenda_events ADD COLUMN ${ddl}`)
+  } catch {
+    // déjà migrée
+  }
+}
 
 export const agendaRouter = Router()
 agendaRouter.use(requireAuth)
@@ -111,6 +128,10 @@ function view(r, names) {
     createdBy: r.created_by,
     createdByName: r.created_by_name,
     createdAt: r.created_at,
+    clientRelanceCount: r.client_relance_count ?? 0,
+    clientRelanceAt: r.client_relance_at ?? null,
+    clientRelanceVia: r.client_relance_via ?? null,
+    clientRelanceBy: r.client_relance_by ?? '',
   }
 }
 
@@ -295,9 +316,124 @@ agendaRouter.patch('/:id', (req, res) => {
     values.technicien_id, values.intervention_id, values.document_id, values.remind_minutes, remindAt,
     timeChanged || (ev.status !== 'prevu' && values.status === 'prevu') ? null : ev.reminded_at, now(), ev.id,
   )
+  // Une autre date, une autre heure ou une autre adresse : le client doit confirmer à nouveau.
+  if (ev.client_relance_at && (values.starts_at !== ev.starts_at || values.all_day !== ev.all_day || (values.location ?? '') !== (ev.location ?? ''))) {
+    db.prepare('UPDATE agenda_events SET client_relance_count = 0, client_relance_at = NULL, client_relance_via = NULL, client_relance_by = NULL WHERE id = ?').run(ev.id)
+  }
   audit(req, { action: 'agenda.update', entity: 'agenda', id: ev.id, summary: `Agenda : « ${values.title} » modifié${ev.status !== values.status ? ` (${values.status})` : ''}` })
   applyToTechnician(req, ev, db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(ev.id), assignment)
   broadcast('agenda_changed', {}, req.caller.team_id)
+  res.json(view(db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(ev.id), lookups(req.caller.team_id)))
+})
+
+// ---------- Relance du client ----------
+// Le message de confirmation du rendez-vous (date, technicien, adresse, demande de confirmation) : proposé, modifiable,
+// puis envoyé sur le WhatsApp de l'entreprise, par e-mail, ou ouvert côté application (WhatsApp, SMS).
+const needRelance = (req, res, next) =>
+  can(req.caller, 'client_relance') ? next() : res.status(403).json({ error: 'Tu n’as pas l’autorisation pour cette action. Demande à l’administrateur.' })
+const relanceLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 20 })
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const phoneOf = (raw) => {
+  const digits = String(raw ?? '').replace(/[\s.()-]/g, '')
+  return /^(\+|00)?\d{9,15}$/.test(digits) ? digits : null
+}
+const VIAS = ['whatsapp', 'email', 'whatsapp_lien', 'sms']
+
+function mailIssue(company) {
+  if (!isMailerConfigured()) return 'L’envoi d’e-mails n’est pas disponible pour le moment.'
+  if (!company.email) return 'Renseigne l’e-mail de l’entreprise (Réglages → Entreprise) : le client pourra répondre.'
+  return null
+}
+
+agendaRouter.get('/:id/relance', needRelance, (req, res) => {
+  const ev = db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(req.params.id)
+  if (!ev || !canTouch(req.caller, ev)) return res.status(404).json({ error: 'Événement introuvable' })
+  const ctx = relanceContext(ev)
+  res.json({
+    problem: relanceProblem(ev),
+    message: relanceMessage(ctx),
+    phone: ctx.phone,
+    email: ctx.email,
+    whatsapp: sessionStatus(ev.team_id).status === 'connecte',
+    mailIssue: mailIssue(ctx.company),
+    last: ev.client_relance_at ? { at: ev.client_relance_at, via: ev.client_relance_via, by: ev.client_relance_by ?? '', count: ev.client_relance_count } : null,
+  })
+})
+
+agendaRouter.post('/:id/relance', needRelance, relanceLimiter, async (req, res) => {
+  const ev = db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(req.params.id)
+  if (!ev || !canTouch(req.caller, ev)) return res.status(404).json({ error: 'Événement introuvable' })
+  const problem = relanceProblem(ev)
+  if (problem) return res.status(400).json({ error: problem })
+  const channel = String(req.body?.channel ?? '')
+  if (!['whatsapp', 'email', 'manuel'].includes(channel)) return res.status(400).json({ error: 'Choisis comment relancer le client.' })
+  const message = String(req.body?.message ?? '').trim().slice(0, 1500)
+  if (!message) return res.status(400).json({ error: 'Le message est vide.' })
+
+  const ctx = relanceContext(ev)
+  const phone = phoneOf(req.body?.phone) ?? phoneOf(ctx.phone)
+  let via
+  if (channel === 'manuel') {
+    // Envoyé depuis l'appareil de la personne (WhatsApp ou SMS ouverts par l'application) : on garde seulement la trace.
+    via = VIAS.includes(req.body?.via) && req.body.via !== 'whatsapp' && req.body.via !== 'email' ? req.body.via : 'sms'
+  } else {
+    if (ev.client_relance_at && Date.now() - Date.parse(ev.client_relance_at) < 120000) {
+      return res.status(429).json({ error: 'Le client vient d’être relancé : patiente un instant avant de renvoyer.' })
+    }
+    if (channel === 'whatsapp') {
+      if (!phone) return res.status(400).json({ error: 'Indique le numéro de téléphone du client.' })
+      if (sessionStatus(ev.team_id).status !== 'connecte') return res.status(400).json({ error: 'Le WhatsApp de l’entreprise n’est pas relié.' })
+      let failure = null
+      try {
+        await sendQueued(ev.team_id, [{ phone }], message, (_target, error) => {
+          failure = error
+        })
+      } catch (e) {
+        failure = e
+      }
+      if (failure) {
+        console.log(`[agenda] relance WhatsApp échouée : ${failure.message}`)
+        return res.status(502).json({ error: /n'a pas WhatsApp/.test(failure.message) ? 'Ce numéro n’a pas WhatsApp : envoie un SMS.' : 'Impossible d’envoyer sur WhatsApp, réessaie ou envoie un SMS.' })
+      }
+      via = 'whatsapp'
+    } else {
+      const to = String(req.body?.email ?? '').trim() || ctx.email
+      if (!EMAIL_RE.test(to)) return res.status(400).json({ error: 'Indique l’adresse e-mail du client.' })
+      const issue = mailIssue(ctx.company)
+      if (issue) return res.status(400).json({ error: issue })
+      try {
+        await sendMail({
+          to,
+          fromName: ctx.company.name,
+          replyTo: ctx.company.email,
+          subject: `Confirmation de votre rendez-vous — ${whenText(ev)}`,
+          html: relanceEmailHtml({ text: message, company: ctx.company, confirmHref: confirmMailto(ctx) }),
+          text: message,
+        })
+      } catch (e) {
+        console.log(`[mail] relance du rendez-vous ${ev.id} échouée : ${e.message}`)
+        return res.status(502).json({ error: 'Impossible d’envoyer l’e-mail, réessaie.' })
+      }
+      via = 'email'
+    }
+  }
+
+  db.prepare('UPDATE agenda_events SET client_relance_count = COALESCE(client_relance_count, 0) + 1, client_relance_at = ?, client_relance_via = ?, client_relance_by = ? WHERE id = ?').run(
+    now(),
+    via,
+    fullName(req.caller),
+    ev.id,
+  )
+  // Le numéro tapé pour l'occasion reste sur le rendez-vous.
+  if (phone && !String(ev.phone ?? '').trim()) db.prepare('UPDATE agenda_events SET phone = ? WHERE id = ?').run(phone, ev.id)
+  audit(req, {
+    action: 'agenda.relance_client',
+    entity: 'agenda',
+    id: ev.id,
+    summary: `Rendez-vous « ${ev.title} » : client relancé (${{ whatsapp: 'WhatsApp', email: 'e-mail', whatsapp_lien: 'WhatsApp', sms: 'SMS' }[via]})`,
+  })
+  broadcast('agenda_changed', {}, req.caller.team_id)
+  if (ev.intervention_id) broadcast('interventions_changed', {}, req.caller.team_id)
   res.json(view(db.prepare('SELECT * FROM agenda_events WHERE id = ?').get(ev.id), lookups(req.caller.team_id)))
 })
 

@@ -1,4 +1,4 @@
-import { BellRing, ExternalLink, Trash2 } from 'lucide-react'
+import { BellRing, ExternalLink, Send, Trash2 } from 'lucide-react'
 import * as React from 'react'
 import { Link } from 'react-router-dom'
 
@@ -17,10 +17,12 @@ import { useAccess, useAuth } from '@/lib/auth'
 import {
   KINDS,
   REMINDERS,
+  VISIT_KINDS,
   createAgendaEvent,
   deleteAgendaEvent,
   eventDay,
   fromInputs,
+  relanceText,
   toDateInput,
   toTimeInput,
   updateAgendaEvent,
@@ -117,8 +119,7 @@ function initial(event: AgendaEvent | null, prefill: EventPrefill | undefined, t
   }
 }
 
-// Un passage chez le client : on peut y rattacher une fiche, et elle est attribuée au technicien choisi.
-const VISIT_KINDS: AgendaKind[] = ['intervention', 'pose', 'rdv']
+// Un passage chez le client (VISIT_KINDS) : on peut y rattacher une fiche, et elle est attribuée au technicien choisi.
 const CLOSED = ['terminee', 'validee', 'facturee']
 const clientOf = (f: Intervention) => [f.client_first_name, f.client_last_name].filter(Boolean).join(' ')
 const titleOf = (f: Intervention) => [f.intervention_type, clientOf(f)].filter(Boolean).join(' — ')
@@ -139,6 +140,7 @@ export function EventDialog({
   prefill,
   technicians,
   onChanged,
+  onRelance,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -147,6 +149,8 @@ export function EventDialog({
   // null : la personne n'a pas le droit de choisir (un technicien planifie pour lui-même).
   technicians: Array<{ id: string; name: string }> | null
   onChanged: (change: { saved?: AgendaEvent; deletedId?: string }) => void
+  // Présent : la personne peut relancer le client (message de confirmation du rendez-vous).
+  onRelance?: (event: AgendaEvent) => void
 }) {
   const { session } = useAuth()
   const { role, can } = useAccess()
@@ -253,6 +257,9 @@ export function EventDialog({
   }
 
   const linked = event ?? null
+  // Le message de confirmation reprend ce qui est enregistré : pas de relance avec des modifications en attente.
+  const showRelance = Boolean(event && onRelance && VISIT_KINDS.includes(event.kind) && event.status === 'prevu')
+  const unsaved = JSON.stringify(d) !== JSON.stringify(initial(event, prefill, today))
   const docPath = linked?.documentId ? `/${linked.documentKind === 'devis' ? 'devis' : 'factures'}/${linked.documentId}/modifier` : null
 
   return (
@@ -409,6 +416,21 @@ export function EventDialog({
             <Label htmlFor="ag-notes">Notes</Label>
             <Textarea id="ag-notes" value={d.notes} onChange={(e) => set('notes', e.target.value)} rows={2} placeholder="Précisions, code d’accès, matériel à prévoir…" maxLength={2000} />
           </div>
+
+          {showRelance && event && (
+            <div className="flex flex-col gap-1.5 rounded-2xl bg-secondary/40 p-3">
+              <Button type="button" variant="outline" onClick={() => onRelance?.(event)} disabled={unsaved || busy} className="self-start">
+                <Send className="size-4" /> Relancer le client
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                {unsaved
+                  ? 'Enregistre d’abord tes modifications : le message reprend la date, l’heure et l’adresse enregistrées.'
+                  : event.clientRelanceAt
+                    ? `Client relancé · ${relanceText(event)}${event.clientRelanceBy ? ` par ${event.clientRelanceBy}` : ''}.`
+                    : 'Lui envoie l’heure, le technicien et l’adresse, et lui demande de les confirmer.'}
+              </p>
+            </div>
+          )}
 
           {(linked?.interventionId || docPath) && (
             <div className="flex flex-wrap gap-2">

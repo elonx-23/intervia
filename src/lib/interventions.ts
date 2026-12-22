@@ -55,6 +55,8 @@ export interface Intervention {
   scheduled_at?: string | null
   scheduled_all_day?: boolean
   scheduled_event_id?: string | null
+  // Le client a déjà été relancé pour ce passage (quand).
+  scheduled_relance_at?: string | null
 }
 
 export interface Technician {
