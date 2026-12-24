@@ -1,4 +1,4 @@
-import { Eye, EyeOff, KeyRound, LogOut, Plus, Power, ShieldCheck, UserRound } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, KeyRound, LogOut, Plus, Power, RefreshCw, ShieldCheck, UserRound } from 'lucide-react'
 import * as React from 'react'
 
 import { Loader } from '@/components/Loader'
@@ -12,7 +12,17 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/lib/auth'
 import { friendlyError } from '@/lib/errors'
-import { createStaff, disconnectStaff, getStaff, setStaffPassword, updateStaff, type StaffMember, type StaffOverview } from '@/lib/staff'
+import {
+  createStaff,
+  createTechnician,
+  disconnectStaff,
+  getStaff,
+  setStaffPassword,
+  setTechnicianPassword,
+  updateStaff,
+  type StaffMember,
+  type StaffOverview,
+} from '@/lib/staff'
 import { cn } from '@/lib/utils'
 
 const when = (iso: string | null) =>
@@ -40,8 +50,22 @@ const LEVELS = [
   },
 ]
 
-function PasswordField({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
-  const [shown, setShown] = React.useState(false)
+// Mot de passe au hasard qui respecte la règle, sans les caractères qu'on confond (0/O, 1/l/I).
+function randomPassword() {
+  const rnd = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n
+  const pick = (chars: string) => chars[rnd(chars.length)]
+  const UP = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const LO = 'abcdefghijkmnpqrstuvwxyz'
+  const chars = [pick(UP), pick(UP), pick(LO), pick(LO), pick(LO), pick(LO), pick(LO), pick('23456789'), pick('23456789'), pick('23456789'), pick('@#&!%')]
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = rnd(i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  return chars.join('')
+}
+
+function PasswordField({ value, onChange, id, startShown = false }: { value: string; onChange: (v: string) => void; id: string; startShown?: boolean }) {
+  const [shown, setShown] = React.useState(startShown)
   return (
     <div className="relative">
       <Input id={id} type={shown ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="new-password" className="pr-11" />
@@ -57,12 +81,55 @@ function PasswordField({ value, onChange, id }: { value: string; onChange: (v: s
   )
 }
 
-function NewAccount({ onCreated }: { onCreated: () => void }) {
+function CopyField({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = React.useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Presse-papiers refusé : la valeur reste affichée, on peut la recopier à la main.
+    }
+  }
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-secondary/50 px-3 py-2">
+      <div className="min-w-0">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="truncate font-mono text-sm font-medium select-all">{value}</p>
+      </div>
+      <Button variant="outline" size="sm" onClick={copy}>
+        {copied ? <Check className="size-4" /> : <Copy className="size-4" />} {copied ? 'Copié' : 'Copier'}
+      </Button>
+    </div>
+  )
+}
+
+type AccountKind = 'secretariat' | 'technicien'
+
+const KINDS = {
+  secretariat: {
+    open: 'Ajouter un compte secrétariat',
+    title: 'Nouveau compte secrétariat',
+    note: 'Elle démarre avec les autorisations prudentes (devis, factures, appels, fiches, distribution ; pas de paiement à la main, pas de chiffres). Tu pourras les ajuster juste après.',
+  },
+  technicien: {
+    open: 'Créer un accès technicien',
+    title: 'Nouvel accès technicien',
+    note: 'L’accès est prêt tout de suite, sans e-mail de confirmation. Il démarre avec les options par défaut d’un technicien : tu les ajustes ensuite avec « Gérer ses accès ». Si l’adresse n’a pas de boîte mail, « Mot de passe oublié » ne marchera pas pour lui : c’est toi qui lui définis un nouveau mot de passe.',
+  },
+} as const
+
+function NewAccount({ kind, onCreated }: { kind: AccountKind; onCreated: () => void }) {
   const { session } = useAuth()
+  const text = KINDS[kind]
   const [open, setOpen] = React.useState(false)
   const [form, setForm] = React.useState({ firstName: '', lastName: '', email: '', password: '' })
+  // Chaque génération remonte le champ pour qu'il affiche le mot de passe en clair.
+  const [generated, setGenerated] = React.useState(0)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [created, setCreated] = React.useState<{ name: string; email: string; password: string } | null>(null)
   const problem = form.password ? passwordProblem(form.password) : null
   const ready = form.firstName.trim() && form.lastName.trim() && /^\S+@\S+\.\S{2,}$/.test(form.email.trim()) && form.password && !problem
 
@@ -71,7 +138,9 @@ function NewAccount({ onCreated }: { onCreated: () => void }) {
     setBusy(true)
     setError(null)
     try {
-      await createStaff(session.sessionId, form)
+      if (kind === 'technicien') await createTechnician(session.sessionId, form)
+      else await createStaff(session.sessionId, form)
+      setCreated({ name: `${form.firstName.trim()} ${form.lastName.trim()}`, email: form.email.trim().toLowerCase(), password: form.password })
       setForm({ firstName: '', lastName: '', email: '', password: '' })
       setOpen(false)
       onCreated()
@@ -82,49 +151,79 @@ function NewAccount({ onCreated }: { onCreated: () => void }) {
     }
   }
 
-  if (!open)
-    return (
-      <Button onClick={() => setOpen(true)} className="lg:w-fit">
-        <Plus className="size-4" /> Ajouter un compte secrétariat
-      </Button>
-    )
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-4">
-        <p className="text-sm font-semibold">Nouveau compte secrétariat</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="sf">Prénom</Label>
-            <Input id="sf" value={form.firstName} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="sl">Nom</Label>
-            <Input id="sl" value={form.lastName} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="se">Adresse e-mail (sert à se connecter)</Label>
-            <Input id="se" type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} autoComplete="off" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="sp">Mot de passe provisoire</Label>
-            <PasswordField id="sp" value={form.password} onChange={(v) => setForm((f) => ({ ...f, password: v }))} />
-            {problem && <p className="text-xs text-destructive">{problem}</p>}
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Elle démarre avec les autorisations prudentes (devis, factures, appels, fiches, distribution ; pas de paiement à la main, pas de chiffres). Tu pourras les ajuster juste après.
-        </p>
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex gap-2">
-          <Button onClick={submit} disabled={!ready || busy}>
-            {busy ? 'Création…' : 'Créer le compte'}
-          </Button>
-          <Button variant="outline" onClick={() => setOpen(false)}>
-            Annuler
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+    <>
+      {created && (
+        <Card>
+          <CardContent className="flex flex-col gap-3">
+            <p className="text-sm font-semibold">Accès créé pour {created.name}</p>
+            <p className="text-xs text-muted-foreground">
+              Il est actif tout de suite : {created.name.split(' ')[0]} se connecte avec ces deux informations, sans rien confirmer par e-mail. Le mot de passe ne sera plus affiché
+              après avoir fermé ceci — tu pourras toujours en définir un nouveau.
+            </p>
+            <CopyField label="Identifiant (adresse e-mail)" value={created.email} />
+            <CopyField label="Mot de passe" value={created.password} />
+            <div>
+              <Button variant="outline" size="sm" onClick={() => setCreated(null)}>
+                Terminé
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      {!open ? (
+        <Button onClick={() => setOpen(true)} className="lg:w-fit">
+          <Plus className="size-4" /> {text.open}
+        </Button>
+      ) : (
+        <Card>
+          <CardContent className="flex flex-col gap-4">
+            <p className="text-sm font-semibold">{text.title}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-f`}>Prénom</Label>
+                <Input id={`${kind}-f`} value={form.firstName} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-l`}>Nom</Label>
+                <Input id={`${kind}-l`} value={form.lastName} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${kind}-e`}>Adresse e-mail (sert à se connecter)</Label>
+                <Input id={`${kind}-e`} type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} autoComplete="off" />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={`${kind}-p`}>Mot de passe provisoire</Label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForm((f) => ({ ...f, password: randomPassword() }))
+                      setGenerated((g) => g + 1)
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary"
+                  >
+                    <RefreshCw className="size-3" /> Générer
+                  </button>
+                </div>
+                <PasswordField key={generated} startShown={generated > 0} id={`${kind}-p`} value={form.password} onChange={(v) => setForm((f) => ({ ...f, password: v }))} />
+                {problem && <p className="text-xs text-destructive">{problem}</p>}
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">{text.note}</p>
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            <div className="flex gap-2">
+              <Button onClick={submit} disabled={!ready || busy}>
+                {busy ? 'Création…' : kind === 'technicien' ? 'Créer l’accès' : 'Créer le compte'}
+              </Button>
+              <Button variant="outline" onClick={() => setOpen(false)}>
+                Annuler
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </>
   )
 }
 
@@ -288,12 +387,85 @@ function Member({ member, overview, onChanged }: { member: StaffMember; overview
   )
 }
 
+// Nouveau mot de passe d'un technicien, défini par l'administrateur (affiché une fois pour le lui transmettre).
+function TechnicianPassword({ userId }: { userId: string }) {
+  const { session } = useAuth()
+  const [open, setOpen] = React.useState(false)
+  const [pw, setPw] = React.useState('')
+  const [generated, setGenerated] = React.useState(0)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [done, setDone] = React.useState<string | null>(null)
+  const problem = pw ? passwordProblem(pw) : null
+
+  const save = async () => {
+    if (!session || !pw || problem) return
+    setBusy(true)
+    setError(null)
+    try {
+      await setTechnicianPassword(session.sessionId, userId, pw)
+      setDone(pw)
+      setPw('')
+      setOpen(false)
+    } catch (e) {
+      setError(friendlyError(e, 'Changement impossible.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (done)
+    return (
+      <div className="flex flex-col gap-2">
+        <CopyField label="Nouveau mot de passe (il est déconnecté de ses appareils)" value={done} />
+        <Button variant="outline" size="sm" onClick={() => setDone(null)}>
+          Terminé
+        </Button>
+      </div>
+    )
+  if (!open)
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <KeyRound className="size-4" /> Nouveau mot de passe
+      </Button>
+    )
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={`tpw-${userId}`}>Nouveau mot de passe</Label>
+        <button
+          type="button"
+          onClick={() => {
+            setPw(randomPassword())
+            setGenerated((g) => g + 1)
+          }}
+          className="inline-flex items-center gap-1 text-xs font-medium text-primary"
+        >
+          <RefreshCw className="size-3" /> Générer
+        </button>
+      </div>
+      <PasswordField key={generated} startShown={generated > 0} id={`tpw-${userId}`} value={pw} onChange={setPw} />
+      {problem && <p className="text-xs text-destructive">{problem}</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" disabled={!pw || Boolean(problem) || busy} onClick={save}>
+          {busy ? 'Enregistrement…' : 'Changer le mot de passe'}
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
+          Annuler
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function Technicians({ overview, onChanged }: { overview: StaffOverview; onChanged: () => void }) {
   const [openId, setOpenId] = React.useState<string | null>(null)
   const open = overview.technicians.find((t) => t.technicienId === openId)
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-sm font-semibold">Techniciens</h2>
+      <NewAccount kind="technicien" onCreated={onChanged} />
       {overview.technicians.length === 0 && <p className="text-sm text-muted-foreground">Aucun technicien avec un compte pour l’instant.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {overview.technicians.map((t) => (
@@ -321,6 +493,7 @@ function Technicians({ overview, onChanged }: { overview: StaffOverview; onChang
               <Button variant="outline" size="sm" onClick={() => setOpenId(t.technicienId)}>
                 <KeyRound className="size-4" /> Gérer ses accès
               </Button>
+              <TechnicianPassword userId={t.userId} />
             </CardContent>
           </Card>
         ))}
@@ -398,7 +571,7 @@ export default function TeamAccessSettings() {
               ))}
             </div>
             {data.members.length === 0 && <p className="text-sm text-muted-foreground">Aucun compte secrétariat pour l’instant.</p>}
-            <NewAccount onCreated={load} />
+            <NewAccount kind="secretariat" onCreated={load} />
           </>
         )}
       </div>

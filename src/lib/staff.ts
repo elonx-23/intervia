@@ -60,6 +60,13 @@ export const setTechnicianSecretariat = (sessionId: string, userId: string, inpu
 export const endTechnicianSecretariat = (sessionId: string, userId: string) =>
   apiFetch<TechnicianAccess>(`/api/staff/technicians/${userId}/secretariat`, { method: 'DELETE', sessionId })
 
+// Accès technicien déjà prêt (aucun e-mail de confirmation) : l'adresse sert d'identifiant.
+export const createTechnician = (sessionId: string, input: { firstName: string; lastName: string; email: string; password: string }) =>
+  apiFetch<TechnicianAccess>('/api/staff/technicians', { method: 'POST', sessionId, body: input })
+
+export const setTechnicianPassword = (sessionId: string, userId: string, password: string) =>
+  apiFetch<{ ok: true }>(`/api/staff/technicians/${userId}/password`, { method: 'POST', sessionId, body: { password } })
+
 export const createStaff = (sessionId: string, input: { firstName: string; lastName: string; email: string; password: string }) =>
   apiFetch<StaffMember>('/api/staff', { method: 'POST', sessionId, body: input })
 

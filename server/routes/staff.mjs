@@ -8,6 +8,7 @@ import { isDelegationActive } from '../delegation.mjs'
 import { notifyUser } from '../notify.mjs'
 import { DEFAULT_MAX_DISCOUNT, can, catalogFor, maxDiscount, sanitizePermissions } from '../permissions.mjs'
 import { rateLimit } from '../rateLimit.mjs'
+import { usedTechnicienSeats } from '../teamJoin.mjs'
 
 // Comptes du secrétariat et options des techniciens — créés et réglés par l'administrateur, et par lui seul : un
 // compte ne peut ni s'ouvrir des droits ni en ouvrir à un autre.
@@ -194,6 +195,68 @@ staffRouter.put('/technicians/:userId/options', (req, res) => {
     audit(req, { action: 'staff.options', entity: 'user', id: r.user_id, summary: `Accès de ${nameOfTech(r)} (technicien) : ${changes.join(' ; ')}`.slice(0, 390), details: { changes } })
   }
   res.json(after)
+})
+
+// Crée un accès technicien déjà prêt : l'administrateur choisit l'adresse (qui sert d'identifiant) et le mot de passe,
+// le compte est actif et rattaché à son équipe tout de suite — aucun e-mail de confirmation à attendre. Le technicien
+// démarre avec les options par défaut (voir permissions.mjs) ; l'administrateur les ajuste ensuite dans « ses accès ».
+staffRouter.post('/technicians', (req, res) => {
+  const { firstName, lastName, email, password } = req.body ?? {}
+  const first = String(firstName ?? '').trim()
+  const last = String(lastName ?? '').trim()
+  const cleanEmail = String(email ?? '').trim().toLowerCase()
+  if (!first || !last) return res.status(400).json({ error: 'Prénom et nom requis.' })
+  if (!EMAIL.test(cleanEmail)) return res.status(400).json({ error: 'Adresse e-mail invalide.' })
+  const problem = passwordError(password)
+  if (problem) return res.status(400).json({ error: problem })
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(cleanEmail)) {
+    return res.status(409).json({ error: 'Un compte existe déjà avec cette adresse e-mail. S’il s’agit d’un technicien, il peut rejoindre ton équipe avec ton code d’invitation.' })
+  }
+  const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(req.caller.team_id)
+  if (!team) return res.status(404).json({ error: 'Équipe introuvable.' })
+  if (usedTechnicienSeats(team.id) >= team.max_technicien_seats) {
+    return res.status(400).json({ error: 'Ton équipe a atteint son nombre maximum de techniciens : libère une place ou change de formule.' })
+  }
+
+  const userId = uuid()
+  const technicienId = uuid()
+  try {
+    db.exec('BEGIN')
+    db.prepare('INSERT INTO technicians (id, first_name, last_name, email, team_id, active, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)').run(
+      technicienId,
+      first,
+      last,
+      cleanEmail,
+      team.id,
+      now(),
+    )
+    db.prepare(
+      `INSERT INTO users (id, email, password_hash, role, team_id, technicien_id, first_name, last_name, email_verified_at, active, created_at)
+       VALUES (?, ?, ?, 'technicien', ?, ?, ?, ?, ?, 1, ?)`,
+    ).run(userId, cleanEmail, hashPassword(password), team.id, technicienId, first, last, now(), now())
+    db.prepare('INSERT INTO team_memberships (id, user_id, team_id, technicien_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uuid(), userId, team.id, technicienId, now())
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  audit(req, { action: 'staff.technician_create', entity: 'user', id: userId, summary: `Création de l’accès technicien de ${first} ${last} (${cleanEmail})` })
+  res.json(technicianView(techniciansOf(team.id, userId)[0]))
+})
+
+// Nouveau mot de passe d'un technicien (l'adresse d'un accès créé ici n'a pas de boîte derrière : « mot de passe oublié »
+// ne l'aide pas). Refusé pour un technicien qui travaille aussi pour une autre équipe : son compte n'est pas qu'à toi.
+staffRouter.post('/technicians/:userId/password', (req, res) => {
+  const r = technician(req)
+  if (!r) return res.status(404).json({ error: 'Technicien introuvable.' })
+  const elsewhere = db.prepare('SELECT COUNT(*) AS c FROM team_memberships WHERE user_id = ? AND team_id != ?').get(r.user_id, r.team_id).c
+  if (elsewhere > 0) return res.status(403).json({ error: 'Ce technicien travaille aussi pour une autre équipe : il change son mot de passe lui-même.' })
+  const problem = passwordError(req.body?.password)
+  if (problem) return res.status(400).json({ error: problem })
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), r.user_id)
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(r.user_id)
+  audit(req, { action: 'staff.technician_password', entity: 'user', id: r.user_id, summary: `Nouveau mot de passe défini pour ${nameOfTech(r)} (technicien)` })
+  res.json({ ok: true })
 })
 
 // Passer un technicien en secrétariat pour un temps (ou changer la date de fin, ou ses droits de secrétariat).
