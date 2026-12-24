@@ -14,11 +14,14 @@ let transporter = null
 // clé publique déjà publiée en DNS — même logique que les clés VAPID).
 // DKIM_PRIVATE_KEY_B64 = clé privée PEM encodée en base64 (pour tenir dans
 // une seule variable d'env sans souci de retours à la ligne).
+// DKIM_SELECTOR = nom du sélecteur (défaut "mail") : la clé PUBLIQUE doit être
+// publiée en DNS, en TXT, sous <sélecteur>._domainkey.intervia.info — sans elle
+// personne ne peut vérifier la signature et les messages partent en spam.
 function getDkimOptions() {
   if (!process.env.DKIM_PRIVATE_KEY_B64) return undefined
   return {
     domainName: 'intervia.info',
-    keySelector: 'mail',
+    keySelector: process.env.DKIM_SELECTOR || 'mail',
     privateKey: Buffer.from(process.env.DKIM_PRIVATE_KEY_B64, 'base64').toString('utf8'),
   }
 }
@@ -50,6 +53,33 @@ export function isMailerConfigured() {
   return !!getTransporter()
 }
 
+// Version texte brut d'un e-mail HTML. Les filtres anti-spam pénalisent les
+// messages sans alternative texte : tous nos e-mails sont écrits en HTML
+// seulement, on en dérive donc le texte ici plutôt que de le réécrire partout.
+// Les liens deviennent « libellé : adresse », le préheader caché est retiré.
+export function htmlToText(html) {
+  return String(html ?? '')
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<div[^>]*display:\s*none[^>]*>[\s\S]*?<\/div>/gi, '')
+    .replace(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) => {
+      const text = label.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+      return !text || text === href ? href : `${text} : ${href}`
+    })
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|h[1-6]|li|table)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 // fromName permet d'afficher la raison sociale de l'équipe émettrice (ex.
 // "OREL SERVICE") plutôt que toujours "Intervia" — l'adresse technique
 // (no-reply@intervia.info, seule signée DKIM) ne change jamais, seul le nom
@@ -64,5 +94,13 @@ export async function sendMail({ to, subject, html, text, attachments, fromName,
   }
   const defaultFrom = process.env.MAIL_FROM ?? process.env.SMTP_USER
   const from = fromName ? `"${fromName.replace(/"/g, "'")}" <${process.env.SMTP_USER}>` : defaultFrom
-  await t.sendMail({ from, to, subject, html, text, attachments, ...(replyTo ? { replyTo } : {}) })
+  await t.sendMail({
+    from,
+    to,
+    subject,
+    html,
+    text: text ?? (html ? htmlToText(html) : undefined),
+    attachments,
+    ...(replyTo ? { replyTo } : {}),
+  })
 }
